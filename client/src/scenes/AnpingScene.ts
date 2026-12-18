@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { createSoloCombatAnims, playHeroPose, preloadSoloCombat, SoloCombatFeel, SoloEnemies, type HeroPose } from "../game/soloCombat";
 
 const SAVE = "penglai-anping-solo-v1";
 const font = '"Microsoft JhengHei", sans-serif';
@@ -70,11 +71,25 @@ export class AnpingScene extends Phaser.Scene {
   private dialog?: Phaser.GameObjects.Container;
   private labels = new Map<string, Phaser.GameObjects.Text>();
   private markers = new Map<string, Phaser.GameObjects.Rectangle | Phaser.GameObjects.Sprite>();
-  private enemies: { body: Phaser.GameObjects.Rectangle | Phaser.GameObjects.Sprite; facesLeft: boolean; hp: number; maxHp: number; origin: number; hitAt: number; bar: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text }[] = [];
+  private feel!: SoloCombatFeel;
+  private foes!: SoloEnemies;
+  /** The visible hero. The physics sprite `hero` stays invisible so wider attack frames never shift its body. */
+  private heroArt!: Phaser.GameObjects.Sprite;
+  private comboText!: Phaser.GameObjects.Text;
   private hp = 100;
   private hurtAt = 0;
   private attackAt = 0;
   private facing = 1;
+  private comboStep = 0;
+  private comboAt = 0;
+  private swingUntil = 0;
+  private dodgeUntil = 0;
+  private dodgeReadyAt = 0;
+  private knockedUntil = 0;
+  private ghostAt = 0;
+  private chainHits = 0;
+  private chainAt = 0;
+  private combatTipShown = false;
   private tide = 0;
   private storageMessage = "";
   private water!: Phaser.GameObjects.Rectangle;
@@ -91,6 +106,7 @@ export class AnpingScene extends Phaser.Scene {
     // Missing files only log a warning; every art slot below falls back to the old colour block.
     for (const [key, path, frameWidth, frameHeight] of sheets) this.load.spritesheet(key, ASSET + path, { frameWidth, frameHeight });
     for (const [key, path] of images) this.load.image(key, ASSET + path);
+    preloadSoloCombat(this, import.meta.env.BASE_URL);
   }
 
   create() {
@@ -98,6 +114,9 @@ export class AnpingScene extends Phaser.Scene {
     this.physics.world.setBounds(0, 0, 2800, 720);
     this.cameras.main.setBounds(0, 0, 2800, 720).setBackgroundColor(0x163b44);
     this.platforms = this.physics.add.staticGroup();
+    this.feel = new SoloCombatFeel(this, font, () => !this.dialog);
+    this.foes = new SoloEnemies(this, this.feel, font);
+    createSoloCombatAnims(this);
     for (const [key] of sheets) {
       if (this.art(key) && !this.anims.exists(`${key}-idle`)) this.anims.create({ key: `${key}-idle`, frames: this.anims.generateFrameNumbers(key, { start: 0, end: 3 }), frameRate: 5, repeat: -1 });
     }
@@ -131,10 +150,12 @@ export class AnpingScene extends Phaser.Scene {
     this.add.text(1570, 670, "退潮通道：水漲時請回到岸上", { fontFamily: font, fontSize: "18px", color: "#bad6cd" });
     if (this.has("bridge")) this.buildBridge();
     this.hero = this.physics.add.sprite(this.progress.checkpoint, 420, "solo-player").setDisplaySize(56, 56).setDepth(8);
-    this.hero.setSize(25, 44).setOffset(27, 25).setCollideWorldBounds(true);
+    this.hero.setSize(25, 44).setOffset(27, 25).setCollideWorldBounds(true).setVisible(false);
+    this.heroArt = this.add.sprite(this.hero.x, this.hero.y, "solo-player").setScale(0.7).setDepth(8);
+    playHeroPose(this.heroArt, "idle", "solo-player");
     this.physics.add.collider(this.hero, this.platforms);
     this.cameras.main.startFollow(this.hero, true, 0.12, 0.12, -180, 30);
-    this.keys = this.input.keyboard!.addKeys("A,D,W,E,K,J,Q,R,ESC,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = this.input.keyboard!.addKeys("A,D,W,E,K,J,L,Q,R,M,SHIFT,ESC,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
     for (const s of spots) {
       // Every spot stands on a floor whose top is 40 px below the spot's y.
       const a = spotArt[s.id];
@@ -148,22 +169,19 @@ export class AnpingScene extends Phaser.Scene {
       this.markers.set(s.id, marker);
       this.labels.set(s.id, this.add.text(s.x, Math.min(s.y - 43, marker.getTopCenter().y! - 14), s.label, { fontFamily: font, fontSize: "16px", color: "#fff0cc", backgroundColor: "#16332e" }).setOrigin(0.5));
     }
-    for (const x of [1000, 1260, 2140]) {
-      const body = this.art("solo-rat")
-        ? this.add.sprite(x, 500, "solo-rat").setOrigin(0.5, 0.92).setScale(0.75).play("solo-rat-idle")
-        : this.add.rectangle(x, 480, 32, 30, 0xb57e89).setStrokeStyle(2, 0xf0bac1);
-      this.addEnemy(body, 3, x, "霧化鼠", true);
-    }
+    for (const [x, minX, maxX] of [[1000, 960, 1130], [1260, 1180, 1420], [2140, 2060, 2230]]) this.spawnRat(x, minX, maxX, 500);
     if (!this.has("boss")) {
       const body = this.art("solo-guardian")
         ? this.add.sprite(2450, 500, "solo-guardian").setOrigin(0.5, 0.95).setScale(0.9).play("solo-guardian-idle")
-        : this.add.rectangle(2450, 465, 64, 60, 0x688fc0).setStrokeStyle(3, 0xc6e5ff);
-      this.addEnemy(body, 10, 2450, "霧潮守衛", false);
+        : this.add.rectangle(2450, 500, 64, 60, 0x688fc0).setStrokeStyle(3, 0xc6e5ff);
+      this.foes.add({ kind: "guardian", name: "霧潮守衛", body, hp: 12, minX: 2330, maxX: 2560, floorY: 500,
+        onDefeat: () => { this.award("boss", 40); this.notify("霧潮守衛已擊退！前往信號鐘完成交接"); } });
     }
     this.hud = this.add.text(18, 12, "", { fontFamily: font, fontSize: "17px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setScrollFactor(0).setDepth(30);
     this.prompt = this.add.text(480, 493, "", { fontFamily: font, fontSize: "18px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(30);
+    this.comboText = this.add.text(940, 70, "", { fontFamily: font, fontSize: "30px", color: "#ffd36d", stroke: "#102a2e", strokeThickness: 5 }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(30);
     this.notice = this.add.text(480, 100, "", { fontFamily: font, fontSize: "20px", color: "#ffe6a8", backgroundColor: "#102a2e", padding: { x: 14, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(40).setVisible(false);
-    this.add.text(18, 463, "A/D 移動 · W/空白 跳躍 · E 互動 · K 攻擊 · J 技能 · Q 筆記 · R 回檢查點", { fontFamily: font, fontSize: "14px", color: "#bad6cd" }).setScrollFactor(0).setDepth(30);
+    this.add.text(18, 463, "A/D 移動 · W/空白 跳躍 · E 互動 · K 攻擊（連按三下重擊）· J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音", { fontFamily: font, fontSize: "14px", color: "#bad6cd" }).setScrollFactor(0).setDepth(30);
     this.updateLabels();
     this.input.keyboard!.on("keydown-ESC", () => this.closeDialog());
     if (!this.has("intro")) this.show("安平試作關卡", "你受託找回一批走錯倉棧的貨物。\n先找帳房阿成，再聽聽船工與居民的線索。\n\n上方倉棧與下方潮間道可以探索；落水會回檢查點。\n年代與產業取材自史料；角色、貨單事件、潮霧敵人及機關為虛構。\n\n按 E 或 Esc 關閉。進度會自動儲存在這個瀏覽器。 ");
@@ -186,17 +204,13 @@ export class AnpingScene extends Phaser.Scene {
     body.checkCollision.left = false;
     body.checkCollision.right = false;
   }
-  private addEnemy(body: Phaser.GameObjects.Rectangle | Phaser.GameObjects.Sprite, hp: number, origin: number, name: string, facesLeft: boolean) {
-    body.setDepth(7);
-    this.enemies.push({ body, facesLeft, hp, maxHp: hp, origin, hitAt: 0,
-      bar: this.add.graphics().setDepth(12),
-      label: this.add.text(body.x, body.getTopCenter().y! - 28, name, { fontFamily: font, fontSize: "14px", color: "#ffdbd7", backgroundColor: "#16332e" }).setOrigin(0.5).setDepth(12) });
+  private spawnRat(x: number, minX: number, maxX: number, floorY: number, name = "霧化鼠") {
+    const body = this.art("solo-rat")
+      ? this.add.sprite(x, floorY, "solo-rat").setOrigin(0.5, 0.92).setScale(0.75).play("solo-rat-idle")
+      : this.add.rectangle(x, floorY, 32, 30, 0xb57e89).setStrokeStyle(2, 0xf0bac1);
+    return this.foes.add({ kind: "rat", name, body, hp: 3, minX, maxX, floorY, facesLeft: true });
   }
   private notify(text: string) { this.notice.setText(text).setVisible(true); this.noticeUntil = this.time.now + 3500; }
-  private damageNumber(x: number, y: number, text: string, color: string) {
-    const label = this.add.text(x, y - 30, text, { fontFamily: font, fontSize: "25px", color, stroke: "#102a2e", strokeThickness: 4 }).setOrigin(0.5).setDepth(20);
-    this.tweens.add({ targets: label, y: y - 85, alpha: 0, duration: 650, onComplete: () => label.destroy() });
-  }
   private buildBridge() {
     this.floor(1560, 2040, 500);
     if (!this.art("solo-floor-dock")) this.add.rectangle(1800, 510, 480, 8, 0xd4bd82);
@@ -262,13 +276,15 @@ export class AnpingScene extends Phaser.Scene {
     this.show("依貨單查驗箱記", "請選擇與貨單一致的箱記（點擊下方選項）：");
     ["茶葉", "帆船", "木槌"].forEach((v, i) => {
       const b = this.add.text(170 + i * 240, 290, `[ ${v} ]`, { fontFamily: font, fontSize: "26px", color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 20, y: 15 } }).setInteractive({ useHandCursor: true });
-      b.on("pointerdown", () => { if (i === 1) { this.award("cargo", 30); this.progress.checkpoint = 2200; this.save(); this.show("箱記核對完成", "貨單與貨箱一致！\n東碼頭已設為檢查點。守衛是遊戲虛構，並非歷史人物或族群。\nK 普攻；J 範圍技能，冷卻約一秒。"); } else this.show("再看一次貨單", "這個箱記與貨單不符，不扣獎勵。\n貨單記的是「帆船」。再按 E 查驗即可。"); });
+      b.on("pointerdown", () => { if (i === 1) { this.award("cargo", 30); this.progress.checkpoint = 2200; this.save(); this.show("箱記核對完成", "貨單與貨箱一致！\n東碼頭已設為檢查點。守衛是遊戲虛構，並非歷史人物或族群。\nK 普攻（連按三下第三下是重擊）；J 範圍技能；L 或 Shift 閃避。\n敵人閃紅、頭上出現「!」就要撲過來了，先閃開再反擊。"); } else this.show("再看一次貨單", "這個箱記與貨單不符，不扣獎勵。\n貨單記的是「帆船」。再按 E 查驗即可。"); });
       this.dialog!.add(b);
     });
   }
   private respawn(reason = "手動返回檢查點") {
     this.hero.setPosition(this.progress.checkpoint, 420).setVelocity(0, 0);
     this.hp = 100; this.hurtAt = this.time.now + 2500; this.submergedMs = 0;
+    this.knockedUntil = 0; this.dodgeUntil = 0; this.swingUntil = 0;
+    this.heroArt.setPosition(this.hero.x, this.hero.y);
     const place: Record<number, string> = { 150: "西碼頭", 510: "船工木台旁", 1100: "倉棧下方", 1500: "棧橋入口", 2200: "東碼頭" };
     this.show("已返回檢查點", `${reason}\n\n回到${place[this.progress.checkpoint]}，體力已恢復。\n任務、藏物與金幣都保留，不扣獎勵。\n\n按 E 或 Esc 繼續。`);
   }
@@ -276,6 +292,7 @@ export class AnpingScene extends Phaser.Scene {
   update(time: number, delta: number) {
     if (!this.hero) return;
     if (this.dialog) { if (Phaser.Input.Keyboard.JustDown(this.keys.E)) this.closeDialog(); return; }
+    if (this.feel.frozen(time)) return;
     this.tideClock += Math.min(delta, 100);
     this.tide = this.tideClock % TIDE_PERIOD;
     const low = this.tide < LOW_TIDE_MS;
@@ -289,8 +306,22 @@ export class AnpingScene extends Phaser.Scene {
       this.waves.lineBetween(x, this.waterY + Math.sin(time / 350 + x / 35) * 3, x + 25, this.waterY + Math.sin(time / 350 + x / 35 + 1) * 3);
     }
     this.notice.setVisible(time < this.noticeUntil);
-    this.hero.setVelocityX((this.keys.D.isDown ? 1 : 0) * WALK_SPEED - (this.keys.A.isDown ? 1 : 0) * WALK_SPEED);
-    if (this.hero.body!.velocity.x) { this.facing = Math.sign(this.hero.body!.velocity.x); this.hero.setFlipX(this.facing < 0); }
+    const input = (this.keys.D.isDown ? 1 : 0) - (this.keys.A.isDown ? 1 : 0);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.M)) this.notify(this.feel.toggleMute() ? "音效已關閉（M 重新開啟）" : "音效已開啟");
+    if ((Phaser.Input.Keyboard.JustDown(this.keys.L) || Phaser.Input.Keyboard.JustDown(this.keys.SHIFT)) && time > this.dodgeReadyAt && time > this.knockedUntil) {
+      if (input) this.facing = input;
+      this.dodgeUntil = time + 260; this.dodgeReadyAt = time + 650;
+      this.hurtAt = Math.max(this.hurtAt, time + 380);
+      this.feel.dodgeSound();
+    }
+    if (time < this.dodgeUntil) {
+      this.hero.setVelocityX(this.facing * 480);
+      if (time > this.ghostAt) { this.feel.afterimage(this.heroArt); this.ghostAt = time + 45; }
+    } else if (time >= this.knockedUntil) {
+      // Swinging slows you down so each hit feels planted.
+      this.hero.setVelocityX(input * WALK_SPEED * (time < this.swingUntil ? 0.35 : 1));
+      if (input && time >= this.swingUntil) this.facing = input;
+    }
     if ((Phaser.Input.Keyboard.JustDown(this.keys.W) || Phaser.Input.Keyboard.JustDown(this.keys.SPACE)) && (this.hero.body as Phaser.Physics.Arcade.Body).blocked.down) this.hero.setVelocityY(-530);
     if (Phaser.Input.Keyboard.JustDown(this.keys.R)) { this.respawn(); return; }
     if (this.hero.y > 690) { this.respawn("落入深水，船工將你救回岸上。"); return; }
@@ -311,45 +342,70 @@ export class AnpingScene extends Phaser.Scene {
     this.prompt.setText(near ? `E · ${near.label}` : "探索高架倉棧與潮間通道");
     if (near && Phaser.Input.Keyboard.JustDown(this.keys.E)) this.interact(near.id);
     if (Phaser.Input.Keyboard.JustDown(this.keys.Q)) this.show("探索筆記", `目標：${this.objective()}\n貨單：${this.has("ledger") ? "東碼頭・帆船箱記" : "尚未找到"}\n家書：${this.has("returned") ? "已交還" : this.has("letter") ? "已找到，請交給阿秀" : "尚未找到"}\n單據：${this.has("huweiCrate") ? "1/6 誤卸書冊箱・收件地 滬尾" : "尚未取得"}\n\n史料背景：臺南市安平區公所古蹟導覽、南市文資處《貿易推手──安平洋行》。\n角色、家書、機關與怪物皆屬虛構。進度只存在此瀏覽器。`);
+    if (this.fight(time, delta)) return;
+    this.hud.setText(`安平・單人探索   體力 ${this.hp}/100   金幣 ${this.progress.gold}   ${warning ? "⚠ 即將漲潮" : low ? "退潮・通道可走" : "漲潮・請走棧橋"} ${Math.ceil((low ? LOW_TIDE_MS - this.tide : TIDE_PERIOD - this.tide) / 1000)}秒\n${this.objective()}   ｜${this.storageMessage}`);
+    this.syncHeroArt(time);
+  }
+
+  /** Attacks, the skill, enemy moves and the damage the hero takes. */
+  private fight(time: number, delta: number): boolean {
     const skill = Phaser.Input.Keyboard.JustDown(this.keys.J);
     const attack = Phaser.Input.Keyboard.JustDown(this.keys.K);
-    if ((attack || skill) && time > this.attackAt) {
-      this.attackAt = time + (skill ? 950 : 330);
-      const slash = this.add.graphics().setPosition(this.hero.x, this.hero.y).setScale(this.facing, 1).setDepth(10);
-      slash.lineStyle(skill ? 12 : 7, skill ? 0x8defff : 0xffdf92, 0.95);
-      slash.beginPath().arc(0, 0, skill ? 145 : 78, -1.1, 1.1, false).strokePath();
-      slash.lineStyle(3, 0xffffff, 0.95).beginPath().arc(0, 0, skill ? 135 : 68, -1, 1, false).strokePath();
-      if (skill) { slash.fillStyle(0x8defff, 0.25).fillTriangle(12, 0, 140, -48, 140, 48); }
-      this.tweens.add({ targets: slash, alpha: 0, scaleX: this.facing * 1.1, duration: skill ? 320 : 220, onComplete: () => slash.destroy() });
-      for (const e of this.enemies) {
-        if (e.hp <= 0 || Math.abs(e.body.y - this.hero.y) > 70 || (e.body.x - this.hero.x) * this.facing < -15 || Math.abs(e.body.x - this.hero.x) > (skill ? 155 : 95)) continue;
-        e.hp -= skill ? 2 : 1; e.hitAt = time + 180;
-        this.damageNumber(e.body.x, e.body.y, skill ? "−2" : "−1", "#ffe39b");
-        if (e.hp <= 0) { e.body.setVisible(false); e.bar.clear(); e.label.setVisible(false); if (e.origin === 2450) { this.award("boss", 40); this.notify("霧潮守衛已擊退！前往信號鐘完成交接"); } }
-        this.cameras.main.shake(60, 0.002);
+    if ((attack || skill) && time > this.attackAt && time >= this.dodgeUntil) {
+      // K three times in a row: the third swing is a heavy hit.
+      this.comboStep = !skill && time - this.comboAt < 650 ? (this.comboStep + 1) % 3 : 0;
+      this.comboAt = time;
+      const heavy = !skill && this.comboStep === 2;
+      this.attackAt = time + (skill ? 950 : heavy ? 380 : 230);
+      this.swingUntil = time + (skill ? 340 : 280);
+      playHeroPose(this.heroArt, skill ? "skill" : "attack", "solo-player", true);
+      this.heroArt.setFlipX(this.facing < 0);
+      this.feel.swingSound(skill);
+      if (skill) {
+        const arc = this.add.graphics().setPosition(this.hero.x, this.hero.y).setScale(this.facing, 1).setDepth(10);
+        arc.lineStyle(12, 0x8defff, 0.95).beginPath().arc(0, 0, 145, -1.1, 1.1, false).strokePath();
+        arc.fillStyle(0x8defff, 0.25).fillTriangle(12, 0, 140, -48, 140, 48);
+        this.tweens.add({ targets: arc, alpha: 0, scaleX: this.facing * 1.1, duration: 320, onComplete: () => arc.destroy() });
+      } else this.feel.slash(this.hero.x, this.hero.y, this.facing, heavy);
+      const result = this.foes.strike(time, this.hero.x, this.hero.y, this.facing, skill
+        ? { range: 155, damage: 2, knock: 300, heavy: true }
+        : heavy ? { range: 110, damage: 2, knock: 360, heavy: true } : { range: 95, damage: 1, knock: 200, heavy: false });
+      if (result.hits) {
+        this.chainHits = time - this.chainAt < 1500 ? this.chainHits + result.hits : result.hits;
+        this.chainAt = time;
+        if (this.chainHits >= 2) { this.comboText.setText(`${this.chainHits} 連擊！`).setScale(1.35).setAlpha(1); this.tweens.add({ targets: this.comboText, scale: 1, duration: 140 }); }
+        this.feel.hitSound(skill, result.kills > 0);
+        this.cameras.main.shake(result.kills ? 150 : 80, result.kills ? 0.008 : heavy || skill ? 0.005 : 0.003);
+        this.feel.hitStop(result.kills ? 95 : heavy || skill ? 75 : 50);
       }
     }
-    for (const e of this.enemies) {
-      if (e.hp <= 0) continue;
-      const nextX = e.origin + Math.sin(time / (e.origin === 2450 ? 700 : 1100)) * (e.origin === 2450 ? 70 : 45);
-      // Turn the sprite to face where it is walking.
-      if (e.body instanceof Phaser.GameObjects.Sprite && nextX !== e.body.x) e.body.setFlipX((nextX > e.body.x) === e.facesLeft);
-      e.body.x = nextX;
-      e.body.setAlpha(time < e.hitAt ? 0.4 : 1);
-      const top = e.body.getTopCenter().y!;
-      e.label.setPosition(e.body.x, top - 28);
-      e.bar.clear().fillStyle(0x172e31).fillRect(e.body.x - 27, top - 15, 54, 7);
-      e.bar.fillStyle(0xf28c85).fillRect(e.body.x - 26, top - 14, 52 * e.hp / e.maxHp, 5);
-      if (time > this.hurtAt && Math.abs(e.body.x - this.hero.x) < (e.origin === 2450 ? 55 : 32) && Math.abs(e.body.y - this.hero.y) < 45) {
-        this.hp -= e.origin === 2450 ? 22 : 12; this.hurtAt = time + 1100;
-        this.damageNumber(this.hero.x, this.hero.y, e.origin === 2450 ? "−22" : "−12", "#ff9797");
-        this.cameras.main.flash(100, 120, 20, 20);
-        this.notify("碰到敵人會受傷！K 普攻／J 範圍斬擊，注意左上體力");
-        if (this.hp <= 0) { this.respawn("體力耗盡，已在附近檢查點休息恢復。"); return; }
-      }
+    if (time - this.chainAt > 1500) this.comboText.setAlpha(Math.max(0, this.comboText.alpha - delta / 300));
+    if (!this.combatTipShown && this.foes.alive().some(e => Math.abs(e.body.x - this.hero.x) < 260 && Math.abs(e.floorY - 20 - this.hero.y) < 60)) {
+      this.combatTipShown = true;
+      this.notify("敵人閃紅、頭上出現「!」就要撲過來了：按 L 閃避，K 連按三下打出重擊");
     }
-    this.hero.setAlpha(time < this.hurtAt ? 0.65 : 1);
-    this.hud.setText(`安平・單人探索   體力 ${this.hp}/100   金幣 ${this.progress.gold}   ${warning ? "⚠ 即將漲潮" : low ? "退潮・通道可走" : "漲潮・請走棧橋"} ${Math.ceil((low ? LOW_TIDE_MS - this.tide : TIDE_PERIOD - this.tide) / 1000)}秒\n${this.objective()}   ｜${this.storageMessage}`);
+    for (const hit of this.foes.update(time, delta, { x: this.hero.x, y: this.hero.y })) {
+      if (time <= this.hurtAt) continue;
+      this.hp -= hit.damage; this.hurtAt = time + 1000;
+      this.knockedUntil = time + 260;
+      this.hero.setVelocity(Math.sign(this.hero.x - hit.fromX || -this.facing) * 260, -230);
+      this.feel.floatText(this.hero.x, this.hero.y, `−${hit.damage}`, "#ff9797");
+      this.feel.hurtSound();
+      this.cameras.main.flash(100, 120, 20, 20);
+      this.cameras.main.shake(120, 0.006);
+      if (this.hp <= 0) { this.respawn("體力耗盡，已在附近檢查點休息恢復。"); return true; }
+    }
+    return false;
+  }
+
+  /** Keep the visible hero on the physics body and pick its pose. */
+  private syncHeroArt(time: number) {
+    this.heroArt.setPosition(this.hero.x, this.hero.y).setAlpha(time < this.hurtAt ? 0.65 : 1);
+    if (time < this.swingUntil) return;
+    this.heroArt.setFlipX(this.facing < 0);
+    const body = this.hero.body as Phaser.Physics.Arcade.Body;
+    const pose: HeroPose = !body.blocked.down ? "jump" : Math.abs(body.velocity.x) > 5 ? "run" : "idle";
+    playHeroPose(this.heroArt, pose, "solo-player");
   }
 }
 
