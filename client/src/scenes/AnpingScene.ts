@@ -8,6 +8,42 @@ const LOW_TIDE_MS = 24000;
 interface Progress { version: 1; flags: string[]; gold: number; checkpoint: number }
 /** `after`: the spot stays hidden until that flag is earned. */
 interface Spot { id: string; x: number; y: number; label: string; color: number; after?: string }
+/** Pixel art reused from the multiplayer build (p8/p9). `feet` is the art's bottom row as a share of the frame. */
+interface SpotArt { key: string; height: number; feet: number; anim?: boolean }
+const ASSET = `${import.meta.env.BASE_URL}assets/`;
+const sheets: [string, string, number, number][] = [
+  ["solo-npc-clerk", "p8/npcs/merchant_chen_idle.png", 80, 80],
+  ["solo-npc-boatman", "p8/npcs/breakwater_scout_idle.png", 80, 80],
+  ["solo-npc-resident", "p8/npcs/cavern_scholar_idle.png", 80, 80],
+  ["solo-rat", "p8/monsters/granary_rat_idle.png", 64, 48],
+  ["solo-guardian", "p8/monsters/tide_watcher_idle.png", 96, 80]
+];
+const images: [string, string][] = [
+  ["solo-bg", "maps/historical/fog_harbor_test_backplate.png"],
+  ["solo-floor-dock", "p8/platforms/dock.png"],
+  ["solo-floor-wood", "p8/platforms/wood.png"],
+  ["solo-cargo-chest", "p8/props/anping_cargo_chest.png"],
+  ["solo-cargo-crates", "p8/props/cargo_crates.png"],
+  ["solo-ledger", "p8/props/ledger_manifest.png"],
+  ["solo-timber", "p8/props/timber_stack.png"],
+  ["solo-toolbox", "p8/interactables/tea_seal.png"],
+  ["solo-lantern", "p8/interactables/breakwater_lantern.png"],
+  ["solo-seal", "p9/items/quest_seal.png"]
+];
+// 補給工具匣、修復棧橋、港口信號鐘、潮間藏物 use the closest existing prop until dedicated art exists.
+// 北上船班 has no art yet and stays a colour block.
+const spotArt: Record<string, SpotArt> = {
+  clerk: { key: "solo-npc-clerk", height: 56, feet: 0.95, anim: true },
+  boatman: { key: "solo-npc-boatman", height: 56, feet: 0.95, anim: true },
+  resident: { key: "solo-npc-resident", height: 56, feet: 0.95, anim: true },
+  supplies: { key: "solo-toolbox", height: 46, feet: 0.92 },
+  ledger: { key: "solo-ledger", height: 36, feet: 0.94 },
+  bridge: { key: "solo-timber", height: 40, feet: 0.95 },
+  letter: { key: "solo-seal", height: 30, feet: 0.95 },
+  cargo: { key: "solo-cargo-chest", height: 46, feet: 0.95 },
+  bell: { key: "solo-lantern", height: 72, feet: 0.96 },
+  huweiCrate: { key: "solo-cargo-crates", height: 46, feet: 0.96 }
+};
 const spots: Spot[] = [
   { id: "clerk", x: 150, y: 460, label: "帳房阿成", color: 0xeac887 },
   { id: "boatman", x: 510, y: 460, label: "船工阿水", color: 0x8cdbd0 },
@@ -33,15 +69,14 @@ export class AnpingScene extends Phaser.Scene {
   private prompt!: Phaser.GameObjects.Text;
   private dialog?: Phaser.GameObjects.Container;
   private labels = new Map<string, Phaser.GameObjects.Text>();
-  private markers = new Map<string, Phaser.GameObjects.Rectangle>();
-  private enemies: { body: Phaser.GameObjects.Rectangle; hp: number; maxHp: number; origin: number; hitAt: number; bar: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text }[] = [];
+  private markers = new Map<string, Phaser.GameObjects.Rectangle | Phaser.GameObjects.Sprite>();
+  private enemies: { body: Phaser.GameObjects.Rectangle | Phaser.GameObjects.Sprite; facesLeft: boolean; hp: number; maxHp: number; origin: number; hitAt: number; bar: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text }[] = [];
   private hp = 100;
   private hurtAt = 0;
   private attackAt = 0;
   private facing = 1;
   private tide = 0;
   private storageMessage = "";
-  private bridgeArt?: Phaser.GameObjects.Rectangle;
   private water!: Phaser.GameObjects.Rectangle;
   private waves!: Phaser.GameObjects.Graphics;
   private waterY = 660;
@@ -52,7 +87,10 @@ export class AnpingScene extends Phaser.Scene {
   constructor() { super("AnpingSolo"); }
 
   preload() {
-    this.load.spritesheet("solo-player", `${import.meta.env.BASE_URL}assets/p8/characters/player/player_idle.png`, { frameWidth: 80, frameHeight: 80 });
+    this.load.spritesheet("solo-player", `${ASSET}p8/characters/player/player_idle.png`, { frameWidth: 80, frameHeight: 80 });
+    // Missing files only log a warning; every art slot below falls back to the old colour block.
+    for (const [key, path, frameWidth, frameHeight] of sheets) this.load.spritesheet(key, ASSET + path, { frameWidth, frameHeight });
+    for (const [key, path] of images) this.load.image(key, ASSET + path);
   }
 
   create() {
@@ -60,12 +98,23 @@ export class AnpingScene extends Phaser.Scene {
     this.physics.world.setBounds(0, 0, 2800, 720);
     this.cameras.main.setBounds(0, 0, 2800, 720).setBackgroundColor(0x163b44);
     this.platforms = this.physics.add.staticGroup();
-    // Harbor skyline is procedural so the prototype needs no new remote assets.
-    this.add.rectangle(1400, 630, 2800, 180, 0x205b66);
-    for (let x = 50; x < 2800; x += 180) {
-      this.add.rectangle(x, 420, 130, 140, 0x35524c);
-      this.add.triangle(x, 333, 0, 35, 75, 0, 150, 35, 0x694f45);
-      this.add.rectangle(x, 448, 28, 70, 0x1c3334);
+    for (const [key] of sheets) {
+      if (this.art(key) && !this.anims.exists(`${key}-idle`)) this.anims.create({ key: `${key}-idle`, frames: this.anims.generateFrameNumbers(key, { start: 0, end: 3 }), frameRate: 5, repeat: -1 });
+    }
+    if (this.art("solo-bg")) {
+      // A slow parallax backdrop: 720 px tall covers the 540 px view plus the camera's vertical travel,
+      // and the 0.17 scroll factor lets its 1280 px width span the whole 2800 px harbour without tiling.
+      this.add.image(0, 0, "solo-bg").setOrigin(0).setDisplaySize(1280, 720).setScrollFactor(0.17).setDepth(-20);
+      this.add.rectangle(0, 0, 960, 540, 0x102a2e, 0.28).setOrigin(0).setScrollFactor(0).setDepth(-19);
+      this.add.rectangle(1400, 630, 2800, 180, 0x205b66, 0.55);
+    } else {
+      // Procedural skyline fallback when the backplate is unavailable.
+      this.add.rectangle(1400, 630, 2800, 180, 0x205b66);
+      for (let x = 50; x < 2800; x += 180) {
+        this.add.rectangle(x, 420, 130, 140, 0x35524c);
+        this.add.triangle(x, 333, 0, 35, 75, 0, 150, 35, 0x694f45);
+        this.add.rectangle(x, 448, 28, 70, 0x1c3334);
+      }
     }
     this.add.text(70, 85, "安平・港霧中的貨單", { fontFamily: font, fontSize: "36px", color: "#f2d5a0" });
     this.add.text(72, 137, "1860–1870 年代｜開港、洋行與港區勞動", { fontFamily: font, fontSize: "18px", color: "#bad6cd" });
@@ -87,14 +136,30 @@ export class AnpingScene extends Phaser.Scene {
     this.cameras.main.startFollow(this.hero, true, 0.12, 0.12, -180, 30);
     this.keys = this.input.keyboard!.addKeys("A,D,W,E,K,J,Q,R,ESC,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
     for (const s of spots) {
-      this.markers.set(s.id, this.add.rectangle(s.x, s.y, 30, 40, s.color).setStrokeStyle(2, 0x172e31));
-      this.labels.set(s.id, this.add.text(s.x, s.y - 43, s.label, { fontFamily: font, fontSize: "16px", color: "#fff0cc", backgroundColor: "#16332e" }).setOrigin(0.5));
+      // Every spot stands on a floor whose top is 40 px below the spot's y.
+      const a = spotArt[s.id];
+      const marker = a && this.art(a.key)
+        ? this.add.sprite(s.x, s.y + 40, a.key).setOrigin(0.5, a.feet)
+        : this.add.rectangle(s.x, s.y, 30, 40, s.color).setStrokeStyle(2, 0x172e31);
+      if (a && marker instanceof Phaser.GameObjects.Sprite) {
+        marker.setScale(a.height / marker.height);
+        if (a.anim) marker.play(`${a.key}-idle`);
+      }
+      this.markers.set(s.id, marker);
+      this.labels.set(s.id, this.add.text(s.x, Math.min(s.y - 43, marker.getTopCenter().y! - 14), s.label, { fontFamily: font, fontSize: "16px", color: "#fff0cc", backgroundColor: "#16332e" }).setOrigin(0.5));
     }
     for (const x of [1000, 1260, 2140]) {
-      const body = this.add.rectangle(x, 480, 32, 30, 0xb57e89).setStrokeStyle(2, 0xf0bac1);
-      this.addEnemy(body, 3, x, "霧化鼠");
+      const body = this.art("solo-rat")
+        ? this.add.sprite(x, 500, "solo-rat").setOrigin(0.5, 0.92).setScale(0.75).play("solo-rat-idle")
+        : this.add.rectangle(x, 480, 32, 30, 0xb57e89).setStrokeStyle(2, 0xf0bac1);
+      this.addEnemy(body, 3, x, "霧化鼠", true);
     }
-    if (!this.has("boss")) this.addEnemy(this.add.rectangle(2450, 465, 64, 60, 0x688fc0).setStrokeStyle(3, 0xc6e5ff), 10, 2450, "霧潮守衛");
+    if (!this.has("boss")) {
+      const body = this.art("solo-guardian")
+        ? this.add.sprite(2450, 500, "solo-guardian").setOrigin(0.5, 0.95).setScale(0.9).play("solo-guardian-idle")
+        : this.add.rectangle(2450, 465, 64, 60, 0x688fc0).setStrokeStyle(3, 0xc6e5ff);
+      this.addEnemy(body, 10, 2450, "霧潮守衛", false);
+    }
     this.hud = this.add.text(18, 12, "", { fontFamily: font, fontSize: "17px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setScrollFactor(0).setDepth(30);
     this.prompt = this.add.text(480, 493, "", { fontFamily: font, fontSize: "18px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(30);
     this.notice = this.add.text(480, 100, "", { fontFamily: font, fontSize: "20px", color: "#ffe6a8", backgroundColor: "#102a2e", padding: { x: 14, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(40).setVisible(false);
@@ -104,8 +169,16 @@ export class AnpingScene extends Phaser.Scene {
     if (!this.has("intro")) this.show("安平試作關卡", "你受託找回一批走錯倉棧的貨物。\n先找帳房阿成，再聽聽船工與居民的線索。\n\n上方倉棧與下方潮間道可以探索；落水會回檢查點。\n年代與產業取材自史料；角色、貨單事件、潮霧敵人及機關為虛構。\n\n按 E 或 Esc 關閉。進度會自動儲存在這個瀏覽器。 ");
   }
 
+  /** True when a texture actually loaded (a failed load leaves no texture behind). */
+  private art(key: string) { return this.textures.exists(key); }
   private floor(left: number, right: number, top: number) {
     const r = this.add.rectangle((left + right) / 2, top + 12, right - left, 24, 0x846d4e).setStrokeStyle(2, 0xb69d6a);
+    // Quay level gets the dock planks; the loft scaffolding gets plain boards. Collision stays on the rectangle.
+    const tile = top >= 500 ? "solo-floor-dock" : "solo-floor-wood";
+    if (this.art(tile)) {
+      r.setVisible(false);
+      this.add.tileSprite(r.x, r.y, right - left, 24, tile).setTileScale(24 / 64);
+    }
     this.physics.add.existing(r, true); this.platforms.add(r);
     // One-way tops let the player jump up through the wooden scaffolding.
     const body = r.body as Phaser.Physics.Arcade.StaticBody;
@@ -113,11 +186,11 @@ export class AnpingScene extends Phaser.Scene {
     body.checkCollision.left = false;
     body.checkCollision.right = false;
   }
-  private addEnemy(body: Phaser.GameObjects.Rectangle, hp: number, origin: number, name: string) {
+  private addEnemy(body: Phaser.GameObjects.Rectangle | Phaser.GameObjects.Sprite, hp: number, origin: number, name: string, facesLeft: boolean) {
     body.setDepth(7);
-    this.enemies.push({ body, hp, maxHp: hp, origin, hitAt: 0,
+    this.enemies.push({ body, facesLeft, hp, maxHp: hp, origin, hitAt: 0,
       bar: this.add.graphics().setDepth(12),
-      label: this.add.text(body.x, body.y - body.height / 2 - 28, name, { fontFamily: font, fontSize: "14px", color: "#ffdbd7", backgroundColor: "#16332e" }).setOrigin(0.5).setDepth(12) });
+      label: this.add.text(body.x, body.getTopCenter().y! - 28, name, { fontFamily: font, fontSize: "14px", color: "#ffdbd7", backgroundColor: "#16332e" }).setOrigin(0.5).setDepth(12) });
   }
   private notify(text: string) { this.notice.setText(text).setVisible(true); this.noticeUntil = this.time.now + 3500; }
   private damageNumber(x: number, y: number, text: string, color: string) {
@@ -126,7 +199,7 @@ export class AnpingScene extends Phaser.Scene {
   }
   private buildBridge() {
     this.floor(1560, 2040, 500);
-    this.bridgeArt = this.add.rectangle(1800, 510, 480, 8, 0xd4bd82);
+    if (!this.art("solo-floor-dock")) this.add.rectangle(1800, 510, 480, 8, 0xd4bd82);
   }
   private has(id: string) { return this.progress.flags.includes(id); }
   private shown(s: Spot) { return !s.after || this.has(s.after); }
@@ -258,11 +331,15 @@ export class AnpingScene extends Phaser.Scene {
     }
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
-      e.body.x = e.origin + Math.sin(time / (e.origin === 2450 ? 700 : 1100)) * (e.origin === 2450 ? 70 : 45);
+      const nextX = e.origin + Math.sin(time / (e.origin === 2450 ? 700 : 1100)) * (e.origin === 2450 ? 70 : 45);
+      // Turn the sprite to face where it is walking.
+      if (e.body instanceof Phaser.GameObjects.Sprite && nextX !== e.body.x) e.body.setFlipX((nextX > e.body.x) === e.facesLeft);
+      e.body.x = nextX;
       e.body.setAlpha(time < e.hitAt ? 0.4 : 1);
-      e.label.setPosition(e.body.x, e.body.y - e.body.height / 2 - 28);
-      e.bar.clear().fillStyle(0x172e31).fillRect(e.body.x - 27, e.body.y - e.body.height / 2 - 15, 54, 7);
-      e.bar.fillStyle(0xf28c85).fillRect(e.body.x - 26, e.body.y - e.body.height / 2 - 14, 52 * e.hp / e.maxHp, 5);
+      const top = e.body.getTopCenter().y!;
+      e.label.setPosition(e.body.x, top - 28);
+      e.bar.clear().fillStyle(0x172e31).fillRect(e.body.x - 27, top - 15, 54, 7);
+      e.bar.fillStyle(0xf28c85).fillRect(e.body.x - 26, top - 14, 52 * e.hp / e.maxHp, 5);
       if (time > this.hurtAt && Math.abs(e.body.x - this.hero.x) < (e.origin === 2450 ? 55 : 32) && Math.abs(e.body.y - this.hero.y) < 45) {
         this.hp -= e.origin === 2450 ? 22 : 12; this.hurtAt = time + 1100;
         this.damageNumber(this.hero.x, this.hero.y, e.origin === 2450 ? "−22" : "−12", "#ff9797");

@@ -34,6 +34,20 @@ A/D 移動，W 或空白跳躍，E 互動，K 普攻，J 範圍技能，Q 探索
 
 史實背景沿用 `P9-B-HISTORICAL-DEPTH.md` 的安平史料。三名 NPC、貨單事件、家書、機關與敵人均為虛構；不將箱記配對視為歷史知識測驗。
 
+## 場景美術（2026-12-18，沿用既有素材）
+
+依 `P11-ASSET-SPEC.md` §6.2「單機版的敵人與物件不新做」，安平改用 repo 既有像素圖，只換外觀，碰撞、座標、劇情與存檔不變；任何圖載入失敗時退回原本色塊。
+
+| 物件 | 素材 | 備註 |
+| --- | --- | --- |
+| 背景 | `maps/historical/fog_harbor_test_backplate.png` | 1280×720 顯示、捲動係數 0.17，不拼接 |
+| 地面／高架平台 | `p8/platforms/dock.png`／`wood.png` | 碰撞仍是原矩形 |
+| 霧化鼠／霧潮守衛 | `p8/monsters/granary_rat_idle.png`／`tide_watcher_idle.png` | 四幀待機，依移動方向翻面 |
+| 帳房阿成／船工阿水／居民阿秀 | `p8/npcs/merchant_chen`／`breakwater_scout`／`cavern_scholar` | **暫借**多人版人物，專屬造型待 P11 補 |
+| 貨單箱／待驗貨箱／書冊箱 | `p8/props/ledger_manifest`／`anping_cargo_chest`／`cargo_crates` | |
+| 工具匣／修橋點／信號鐘／潮間藏物 | `p8/interactables/tea_seal`／`p8/props/timber_stack`／`p8/interactables/breakwater_lantern`／`p9/items/quest_seal` | **代用**，缺專屬圖 |
+| 北上船班 | 無 | 維持色塊 |
+
 ## Pages
 
 既有 GitHub Actions 手動部署流程已移除必填後端網址的檢查。repo Settings → Pages → Source 選 GitHub Actions，再手動執行 Deploy client to GitHub Pages。推送程式不會自動部署，需另外手動執行 workflow。
