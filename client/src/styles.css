@@ -34,6 +34,69 @@ canvas {
   max-height: 100vh;
 }
 
+/* ==========================================================================
+   觸控模式（安平單人關，手機／平板）：body.solo-touch 由 touchControls.ts 加上。
+   只在這個 class 底下生效，電腦版、多人版與管理面板不受影響。
+   ========================================================================== */
+
+body.solo-touch {
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 遊戲畫面上不捲動、不雙擊放大，手指全部交給遊戲。 */
+body.solo-touch canvas {
+  touch-action: none;
+}
+
+#rotate-hint {
+  display: none;
+}
+
+@media (orientation: portrait) and (pointer: coarse) {
+  body.solo-touch #rotate-hint {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 24px;
+    text-align: center;
+    background: #0d1f17;
+    color: #f3ecdb;
+    font-size: 22px;
+  }
+
+  body.solo-touch #rotate-hint p {
+    margin: 0;
+  }
+
+  body.solo-touch #rotate-hint .rotate-hint__sub {
+    font-size: 16px;
+    color: #bad6cd;
+  }
+
+  body.solo-touch .rotate-hint__phone {
+    width: 46px;
+    height: 78px;
+    margin-bottom: 16px;
+    border: 4px solid #c89a45;
+    border-radius: 9px;
+    animation: rotate-hint-turn 2.2s ease-in-out infinite;
+  }
+}
+
+@keyframes rotate-hint-turn {
+  0%, 25% { transform: rotate(0deg); }
+  55%, 100% { transform: rotate(-90deg); }
+}
+
 /* ========================================================================== 
    遊戲內測試回饋表單
    ========================================================================== */
