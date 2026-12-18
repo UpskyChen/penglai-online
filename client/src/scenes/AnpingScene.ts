@@ -6,7 +6,8 @@ const WALK_SPEED = 235 * 0.9;
 const TIDE_PERIOD = 36000;
 const LOW_TIDE_MS = 24000;
 interface Progress { version: 1; flags: string[]; gold: number; checkpoint: number }
-interface Spot { id: string; x: number; y: number; label: string; color: number }
+/** `after`: the spot stays hidden until that flag is earned. */
+interface Spot { id: string; x: number; y: number; label: string; color: number; after?: string }
 const spots: Spot[] = [
   { id: "clerk", x: 150, y: 460, label: "帳房阿成", color: 0xeac887 },
   { id: "boatman", x: 510, y: 460, label: "船工阿水", color: 0x8cdbd0 },
@@ -16,7 +17,10 @@ const spots: Spot[] = [
   { id: "bridge", x: 1500, y: 460, label: "修復棧橋", color: 0x8cdbd0 },
   { id: "letter", x: 1860, y: 580, label: "潮間藏物", color: 0xc99b50 },
   { id: "cargo", x: 2220, y: 460, label: "待驗貨箱", color: 0xc99b50 },
-  { id: "bell", x: 2580, y: 460, label: "港口信號鐘", color: 0xeac887 }
+  { id: "bell", x: 2580, y: 460, label: "港口信號鐘", color: 0xeac887 },
+  // Hand-off to level 2 (滬尾). Both appear only after the Anping hand-off is done.
+  { id: "huweiCrate", x: 2675, y: 460, label: "誤卸書冊箱", color: 0x9fb6c9, after: "clear" },
+  { id: "northShip", x: 2765, y: 460, label: "北上船班", color: 0x8cdbd0, after: "huweiCrate" }
 ];
 
 /** Standalone prototype: all simulation and persistence stay in the browser. */
@@ -29,6 +33,7 @@ export class AnpingScene extends Phaser.Scene {
   private prompt!: Phaser.GameObjects.Text;
   private dialog?: Phaser.GameObjects.Container;
   private labels = new Map<string, Phaser.GameObjects.Text>();
+  private markers = new Map<string, Phaser.GameObjects.Rectangle>();
   private enemies: { body: Phaser.GameObjects.Rectangle; hp: number; maxHp: number; origin: number; hitAt: number; bar: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text }[] = [];
   private hp = 100;
   private hurtAt = 0;
@@ -82,7 +87,7 @@ export class AnpingScene extends Phaser.Scene {
     this.cameras.main.startFollow(this.hero, true, 0.12, 0.12, -180, 30);
     this.keys = this.input.keyboard!.addKeys("A,D,W,E,K,J,Q,R,ESC,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
     for (const s of spots) {
-      this.add.rectangle(s.x, s.y, 30, 40, s.color).setStrokeStyle(2, 0x172e31);
+      this.markers.set(s.id, this.add.rectangle(s.x, s.y, 30, 40, s.color).setStrokeStyle(2, 0x172e31));
       this.labels.set(s.id, this.add.text(s.x, s.y - 43, s.label, { fontFamily: font, fontSize: "16px", color: "#fff0cc", backgroundColor: "#16332e" }).setOrigin(0.5));
     }
     for (const x of [1000, 1260, 2140]) {
@@ -124,6 +129,7 @@ export class AnpingScene extends Phaser.Scene {
     this.bridgeArt = this.add.rectangle(1800, 510, 480, 8, 0xd4bd82);
   }
   private has(id: string) { return this.progress.flags.includes(id); }
+  private shown(s: Spot) { return !s.after || this.has(s.after); }
   private award(id: string, gold = 0) {
     if (this.has(id)) return;
     this.progress.flags.push(id); this.progress.gold += gold; this.save(); this.updateLabels();
@@ -139,7 +145,10 @@ export class AnpingScene extends Phaser.Scene {
     catch { this.storageMessage = "本機儲存不可用，離開後進度可能遺失"; }
   }
   private updateLabels() {
-    for (const s of spots) this.labels.get(s.id)?.setText(`${s.label}${this.has(s.id) ? " ✓" : ""}`);
+    for (const s of spots) {
+      this.labels.get(s.id)?.setText(`${s.label}${this.has(s.id) ? " ✓" : ""}`).setVisible(this.shown(s));
+      this.markers.get(s.id)?.setVisible(this.shown(s));
+    }
   }
   private show(title: string, body: string) {
     this.closeDialog(); this.hero?.setVelocityX(0);
@@ -155,7 +164,10 @@ export class AnpingScene extends Phaser.Scene {
     if (!this.has("ledger")) return "走倉棧高架道，找到貨單箱";
     if (!this.has("cargo")) return "參考船工線索越過斷橋，查驗東側貨箱";
     if (!this.has("boss")) return "擊退東碼頭的霧潮守衛（虛構）";
-    return this.has("clear") ? "主線完成！可探索藏物，或回訪居民" : "敲響東碼頭信號鐘，完成交接";
+    if (!this.has("clear")) return "敲響東碼頭信號鐘，完成交接";
+    if (!this.has("huweiCrate")) return "東碼頭還有一箱誤卸的貨，去看看";
+    if (!this.has("northShip")) return "帶著書冊箱，到東碼頭盡頭搭北上船班";
+    return "安平篇完成！滬尾關製作中，可繼續探索藏物或回訪居民";
   }
   private interact(id: string) {
     switch (id) {
@@ -167,7 +179,9 @@ export class AnpingScene extends Phaser.Scene {
       case "bridge": if (this.has(id)) { this.show("棧橋已修復", "高處捷徑已開通，往返不必等待潮位。"); break; } if (!this.has("supplies")) { this.show("斷橋", "需要高架道木台上的工具匣。也可以等低潮走下方通道。"); break; } this.award(id); this.buildBridge(); this.show("棧橋修復", "現在可以從棧橋通往東碼頭，也可從下方回訪潮間藏物。"); break;
       case "letter": if (!this.has("resident")) { this.show("潮間藏物", "有居民留下的封存物，先找高架倉棧的阿秀確認。"); break; } this.award(id, 30); this.show("家書｜可選探索", "找到阿秀的家書：『船期又改了，等貨卸完，我就回家吃飯。』\n\n這是虛構文本，提醒我們港口史也包含勞動者與家庭。\n回訪阿秀可以完成支線。"); break;
       case "cargo": if (!this.has("ledger")) { this.show("待驗貨箱", "缺少貨單，請先走高架道查閱記錄。"); break; } if (this.has(id)) { this.show("貨物已核對", "往右處理霧潮守衛，再敲響信號鐘。"); break; } this.chooseCargo(); break;
-      case "bell": if (!this.has("cargo") || !this.has("boss")) { this.show("交接尚未完成", "先依貨單查驗東碼頭貨箱，並擊退旁邊的霧潮守衛。"); break; } this.award("clear", 50); this.show("安平交接完成", `你找回貨單、查驗貨箱，讓港區恢復運作。\n\n回顧：安平如何連接海外？海關、洋行、倉棧與航運形成網絡。\n還有哪些人在支撐港口？船工、搬運者、帳房與居民。\n\n探索 ${["boatman", "resident", "supplies", "bridge", "letter", "returned"].filter(x => this.has(x)).length}/6；金幣 ${this.progress.gold}。可繼續探索。`); break;
+      case "bell": if (!this.has("cargo") || !this.has("boss")) { this.show("交接尚未完成", "先依貨單查驗東碼頭貨箱，並擊退旁邊的霧潮守衛。"); break; } this.award("clear", 50); this.show("安平交接完成", `你找回貨單、查驗貨箱，讓港區恢復運作。\n\n回顧：安平如何連接海外？海關、洋行、倉棧與航運形成網絡。\n還有哪些人在支撐港口？船工、搬運者、帳房與居民。\n\n探索 ${["boatman", "resident", "supplies", "bridge", "letter", "returned"].filter(x => this.has(x)).length}/6；金幣 ${this.progress.gold}。\n\n東碼頭盡頭，好像還有一箱沒人認領的貨。`); break;
+      case "huweiCrate": this.award(id); this.show("誤卸書冊箱｜收件地：滬尾", "帳房阿成託人送來口信：\n交接的貨單背面還記著一箱藥品與書冊，收件地寫著「滬尾」，卻被誤卸在東碼頭。\n\n你收下這張貨單（單據 1/6），也接下把箱子送到滬尾的委託。\n東碼頭盡頭有北上的船班。\n\n貨單、書冊箱與這趟託運都是遊戲虛構情節。"); break;
+      case "northShip": this.award(id); this.show("下一站：滬尾（1882）", "你帶著藥品書冊箱，登上北上的船。\n\n滬尾關卡製作中，敬請期待。\n安平的任務、藏物與金幣都已保存，可以留下來繼續探索。\n\n船班與航程是遊戲情節。"); break;
     }
     if (id === "resident" && this.has("letter")) { this.award("returned", 20); this.show("阿秀｜家書回來了", "謝謝你。這座港口有遠洋貿易，也有等人回家的日常。\n\n支線完成，獲得 20 金幣。家書已收錄於 Q 探索筆記。"); }
   }
@@ -218,10 +232,12 @@ export class AnpingScene extends Phaser.Scene {
           : this.hero.x > 480 && this.hero.x < 780 ? 510 : 0
       : 0;
     if (checkpoint && checkpoint > this.progress.checkpoint) { this.progress.checkpoint = checkpoint; this.save(); this.notify("檢查點已更新，失足後會從附近重新出發"); }
-    const near = spots.find(s => Math.abs(s.x - this.hero.x) < 65 && Math.abs(s.y - this.hero.y) < 80);
+    // Closest visible spot wins, so neighbouring spots on the east pier don't shadow each other.
+    const near = spots.filter(s => this.shown(s) && Math.abs(s.x - this.hero.x) < 65 && Math.abs(s.y - this.hero.y) < 80)
+      .sort((a, b) => Math.abs(a.x - this.hero.x) - Math.abs(b.x - this.hero.x))[0];
     this.prompt.setText(near ? `E · ${near.label}` : "探索高架倉棧與潮間通道");
     if (near && Phaser.Input.Keyboard.JustDown(this.keys.E)) this.interact(near.id);
-    if (Phaser.Input.Keyboard.JustDown(this.keys.Q)) this.show("探索筆記", `目標：${this.objective()}\n貨單：${this.has("ledger") ? "東碼頭・帆船箱記" : "尚未找到"}\n家書：${this.has("returned") ? "已交還" : this.has("letter") ? "已找到，請交給阿秀" : "尚未找到"}\n\n史料背景：臺南市安平區公所古蹟導覽、南市文資處《貿易推手──安平洋行》。\n角色、家書、機關與怪物皆屬虛構。進度只存在此瀏覽器。`);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.Q)) this.show("探索筆記", `目標：${this.objective()}\n貨單：${this.has("ledger") ? "東碼頭・帆船箱記" : "尚未找到"}\n家書：${this.has("returned") ? "已交還" : this.has("letter") ? "已找到，請交給阿秀" : "尚未找到"}\n單據：${this.has("huweiCrate") ? "1/6 誤卸書冊箱・收件地 滬尾" : "尚未取得"}\n\n史料背景：臺南市安平區公所古蹟導覽、南市文資處《貿易推手──安平洋行》。\n角色、家書、機關與怪物皆屬虛構。進度只存在此瀏覽器。`);
     const skill = Phaser.Input.Keyboard.JustDown(this.keys.J);
     const attack = Phaser.Input.Keyboard.JustDown(this.keys.K);
     if ((attack || skill) && time > this.attackAt) {
