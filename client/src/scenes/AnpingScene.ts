@@ -17,7 +17,9 @@ const sheets: [string, string, number, number][] = [
   ["solo-npc-boatman", "p8/npcs/breakwater_scout_idle.png", 80, 80],
   ["solo-npc-resident", "p8/npcs/cavern_scholar_idle.png", 80, 80],
   ["solo-rat", "p8/monsters/granary_rat_idle.png", 64, 48],
-  ["solo-guardian", "p8/monsters/tide_watcher_idle.png", 96, 80]
+  ["solo-guardian", "p8/monsters/tide_watcher_idle.png", 96, 80],
+  ["solo-slime", "p8/monsters/mist_slime_idle.png", 64, 48],
+  ["solo-puppet", "p8/monsters/mist_puppet_idle.png", 80, 80]
 ];
 const images: [string, string][] = [
   ["solo-bg", "maps/historical/fog_harbor_test_backplate.png"],
@@ -169,12 +171,28 @@ export class AnpingScene extends Phaser.Scene {
       this.markers.set(s.id, marker);
       this.labels.set(s.id, this.add.text(s.x, Math.min(s.y - 43, marker.getTopCenter().y! - 14), s.label, { fontFamily: font, fontSize: "16px", color: "#fff0cc", backgroundColor: "#16332e" }).setOrigin(0.5));
     }
+    this.foes.onNotice = text => this.notify(text);
     for (const [x, minX, maxX] of [[1000, 960, 1130], [1260, 1180, 1420], [2140, 2060, 2230]]) this.spawnRat(x, minX, maxX, 500);
+    // Hopping mist gel: one by the west steps, one on the warehouse loft.
+    for (const [x, minX, maxX, floorY] of [[660, 580, 760, 500], [1240, 1180, 1320, 275]]) {
+      const body = this.art("solo-slime")
+        ? this.add.sprite(x, floorY, "solo-slime").setOrigin(0.5, 0.92).setScale(0.7).play("solo-slime-idle")
+        : this.add.rectangle(x, floorY, 30, 22, 0x8fc9c4).setStrokeStyle(2, 0xd6f3ef);
+      this.foes.add({ kind: "slime", name: "霧凝膠", body, hp: 4, minX, maxX, floorY });
+    }
+    // Mist puppets keep their distance and throw mist balls: jump over, dodge, or cut them.
+    for (const [x, minX, maxX, floorY] of [[1010, 960, 1060, 275], [1500, 1440, 1555, 500]]) {
+      const body = this.art("solo-puppet")
+        ? this.add.sprite(x, floorY, "solo-puppet").setOrigin(0.5, 0.95).setScale(0.62).play("solo-puppet-idle")
+        : this.add.rectangle(x, floorY, 26, 46, 0xa58a6c).setStrokeStyle(2, 0xd8c3a0);
+      this.foes.add({ kind: "puppet", name: "霧化木偶", body, hp: 4, minX, maxX, floorY });
+    }
     if (!this.has("boss")) {
       const body = this.art("solo-guardian")
         ? this.add.sprite(2450, 500, "solo-guardian").setOrigin(0.5, 0.95).setScale(0.9).play("solo-guardian-idle")
         : this.add.rectangle(2450, 500, 64, 60, 0x688fc0).setStrokeStyle(3, 0xc6e5ff);
-      this.foes.add({ kind: "guardian", name: "霧潮守衛", body, hp: 12, minX: 2330, maxX: 2560, floorY: 500,
+      this.foes.add({ kind: "guardian", name: "霧潮守衛", body, hp: 24, minX: 2330, maxX: 2560, floorY: 500,
+        onSummon: () => { this.spawnRat(2380, 2330, 2560, 500, "召喚霧化鼠"); this.spawnRat(2530, 2330, 2560, 500, "召喚霧化鼠"); },
         onDefeat: () => { this.award("boss", 40); this.notify("霧潮守衛已擊退！前往信號鐘完成交接"); } });
     }
     this.hud = this.add.text(18, 12, "", { fontFamily: font, fontSize: "17px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setScrollFactor(0).setDepth(30);
@@ -276,7 +294,7 @@ export class AnpingScene extends Phaser.Scene {
     this.show("依貨單查驗箱記", "請選擇與貨單一致的箱記（點擊下方選項）：");
     ["茶葉", "帆船", "木槌"].forEach((v, i) => {
       const b = this.add.text(170 + i * 240, 290, `[ ${v} ]`, { fontFamily: font, fontSize: "26px", color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 20, y: 15 } }).setInteractive({ useHandCursor: true });
-      b.on("pointerdown", () => { if (i === 1) { this.award("cargo", 30); this.progress.checkpoint = 2200; this.save(); this.show("箱記核對完成", "貨單與貨箱一致！\n東碼頭已設為檢查點。守衛是遊戲虛構，並非歷史人物或族群。\nK 普攻（連按三下第三下是重擊）；J 範圍技能；L 或 Shift 閃避。\n敵人閃紅、頭上出現「!」就要撲過來了，先閃開再反擊。"); } else this.show("再看一次貨單", "這個箱記與貨單不符，不扣獎勵。\n貨單記的是「帆船」。再按 E 查驗即可。"); });
+      b.on("pointerdown", () => { if (i === 1) { this.award("cargo", 30); this.progress.checkpoint = 2200; this.save(); this.show("箱記核對完成", "貨單與貨箱一致！\n東碼頭已設為檢查點。守衛是遊戲虛構，並非歷史人物或族群。\nK 普攻（連按三下第三下是重擊）；J 範圍技能；L 或 Shift 閃避。\n霧潮守衛閃紅「!」會衝撞，喊「跳！」會掀潮浪；半血會召喚幫手，漲潮時更兇。"); } else this.show("再看一次貨單", "這個箱記與貨單不符，不扣獎勵。\n貨單記的是「帆船」。再按 E 查驗即可。"); });
       this.dialog!.add(b);
     });
   }
@@ -284,6 +302,7 @@ export class AnpingScene extends Phaser.Scene {
     this.hero.setPosition(this.progress.checkpoint, 420).setVelocity(0, 0);
     this.hp = 100; this.hurtAt = this.time.now + 2500; this.submergedMs = 0;
     this.knockedUntil = 0; this.dodgeUntil = 0; this.swingUntil = 0;
+    this.foes.clearProjectiles();
     this.heroArt.setPosition(this.hero.x, this.hero.y);
     const place: Record<number, string> = { 150: "西碼頭", 510: "船工木台旁", 1100: "倉棧下方", 1500: "棧橋入口", 2200: "東碼頭" };
     this.show("已返回檢查點", `${reason}\n\n回到${place[this.progress.checkpoint]}，體力已恢復。\n任務、藏物與金幣都保留，不扣獎勵。\n\n按 E 或 Esc 繼續。`);
@@ -342,13 +361,13 @@ export class AnpingScene extends Phaser.Scene {
     this.prompt.setText(near ? `E · ${near.label}` : "探索高架倉棧與潮間通道");
     if (near && Phaser.Input.Keyboard.JustDown(this.keys.E)) this.interact(near.id);
     if (Phaser.Input.Keyboard.JustDown(this.keys.Q)) this.show("探索筆記", `目標：${this.objective()}\n貨單：${this.has("ledger") ? "東碼頭・帆船箱記" : "尚未找到"}\n家書：${this.has("returned") ? "已交還" : this.has("letter") ? "已找到，請交給阿秀" : "尚未找到"}\n單據：${this.has("huweiCrate") ? "1/6 誤卸書冊箱・收件地 滬尾" : "尚未取得"}\n\n史料背景：臺南市安平區公所古蹟導覽、南市文資處《貿易推手──安平洋行》。\n角色、家書、機關與怪物皆屬虛構。進度只存在此瀏覽器。`);
-    if (this.fight(time, delta)) return;
+    if (this.fight(time, delta, !low)) return;
     this.hud.setText(`安平・單人探索   體力 ${this.hp}/100   金幣 ${this.progress.gold}   ${warning ? "⚠ 即將漲潮" : low ? "退潮・通道可走" : "漲潮・請走棧橋"} ${Math.ceil((low ? LOW_TIDE_MS - this.tide : TIDE_PERIOD - this.tide) / 1000)}秒\n${this.objective()}   ｜${this.storageMessage}`);
     this.syncHeroArt(time);
   }
 
   /** Attacks, the skill, enemy moves and the damage the hero takes. */
-  private fight(time: number, delta: number): boolean {
+  private fight(time: number, delta: number, highTide: boolean): boolean {
     const skill = Phaser.Input.Keyboard.JustDown(this.keys.J);
     const attack = Phaser.Input.Keyboard.JustDown(this.keys.K);
     if ((attack || skill) && time > this.attackAt && time >= this.dodgeUntil) {
@@ -384,7 +403,7 @@ export class AnpingScene extends Phaser.Scene {
       this.combatTipShown = true;
       this.notify("敵人閃紅、頭上出現「!」就要撲過來了：按 L 閃避，K 連按三下打出重擊");
     }
-    for (const hit of this.foes.update(time, delta, { x: this.hero.x, y: this.hero.y })) {
+    for (const hit of this.foes.update(time, delta, { x: this.hero.x, y: this.hero.y }, { highTide })) {
       if (time <= this.hurtAt) continue;
       this.hp -= hit.damage; this.hurtAt = time + 1000;
       this.knockedUntil = time + 260;
