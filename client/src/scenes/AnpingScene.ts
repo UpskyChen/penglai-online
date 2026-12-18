@@ -8,7 +8,7 @@ const TIDE_PERIOD = 36000;
 const LOW_TIDE_MS = 24000;
 interface Progress { version: 1; flags: string[]; gold: number; checkpoint: number }
 /** `after`: the spot stays hidden until that flag is earned. */
-interface Spot { id: string; x: number; y: number; label: string; color: number; after?: string }
+interface Spot { id: string; x: number; y: number; label: string; color: number; after?: string; hideLabel?: boolean }
 /** Pixel art reused from the multiplayer build (p8/p9). `feet` is the art's bottom row as a share of the frame. */
 interface SpotArt { key: string; height: number; feet: number; anim?: boolean }
 const ASSET = `${import.meta.env.BASE_URL}assets/`;
@@ -43,7 +43,10 @@ const spotArt: Record<string, SpotArt> = {
   ledger: { key: "solo-ledger", height: 36, feet: 0.94 },
   bridge: { key: "solo-timber", height: 40, feet: 0.95 },
   letter: { key: "solo-seal", height: 30, feet: 0.95 },
-  cargo: { key: "solo-cargo-chest", height: 46, feet: 0.95 },
+  crate0: { key: "solo-cargo-chest", height: 40, feet: 0.95 },
+  crate1: { key: "solo-cargo-chest", height: 40, feet: 0.95 },
+  crate2: { key: "solo-cargo-chest", height: 40, feet: 0.95 },
+  crate3: { key: "solo-cargo-chest", height: 40, feet: 0.95 },
   bell: { key: "solo-lantern", height: 72, feet: 0.96 },
   huweiCrate: { key: "solo-cargo-crates", height: 46, feet: 0.96 }
 };
@@ -55,12 +58,28 @@ const spots: Spot[] = [
   { id: "ledger", x: 1360, y: 235, label: "倉棧貨單箱", color: 0xc99b50 },
   { id: "bridge", x: 1500, y: 460, label: "修復棧橋", color: 0x8cdbd0 },
   { id: "letter", x: 1860, y: 580, label: "潮間藏物", color: 0xc99b50 },
-  { id: "cargo", x: 2220, y: 460, label: "待驗貨箱", color: 0xc99b50 },
+  // Four crates, each painted with a mark. Only the one matching the ledger is right.
+  ...[2100, 2160, 2220, 2280].map((x, i): Spot => ({ id: `crate${i}`, x, y: 460, label: "查驗貨箱", color: 0xc99b50, hideLabel: true })),
   { id: "bell", x: 2580, y: 460, label: "港口信號鐘", color: 0xeac887 },
   // Hand-off to level 2 (滬尾). Both appear only after the Anping hand-off is done.
   { id: "huweiCrate", x: 2675, y: 460, label: "誤卸書冊箱", color: 0x9fb6c9, after: "clear" },
   { id: "northShip", x: 2765, y: 460, label: "北上船班", color: 0x8cdbd0, after: "huweiCrate" }
 ];
+
+/** 箱記: a shape and a colour, so neighbours differ by one thing and need a real look. */
+const MARKS = [
+  { shape: "sail", color: 0xd0463b }, { shape: "sail", color: 0x3b6fd0 },
+  { shape: "anchor", color: 0xd0463b }, { shape: "anchor", color: 0x3b6fd0 }
+] as const;
+/** Which mark is painted on crate0..crate3. The ledger's mark is picked at random per save. */
+const CRATE_MARKS = [1, 2, 0, 3];
+/** Five lost cargo tags (fictional collectibles), each at the centre height of a hero on that floor. */
+const TAGS: [number, number][] = [[600, 403], [880, 263], [870, 588], [1790, 598], [2060, 533]];
+const THIEF_ROUTE = [{ x: 1360, y: 275 }, { x: 1445, y: 275 }, { x: 1495, y: 500 }, { x: 1000, y: 500 }];
+const RANKS = ["S", "A", "B"] as const;
+type Rank = typeof RANKS[number];
+/** Grade limits: [max seconds, max hits] for S and A. Story runs include reading time. */
+const RANK_LIMITS = { story: { S: [360, 3], A: [600, 8] }, challenge: { S: [100, 1], A: [170, 4] } } as const;
 
 /** Standalone prototype: all simulation and persistence stay in the browser. */
 export class AnpingScene extends Phaser.Scene {
@@ -92,6 +111,15 @@ export class AnpingScene extends Phaser.Scene {
   private chainHits = 0;
   private chainAt = 0;
   private combatTipShown = false;
+  /** This visit only (not saved): play time, hits taken, and the timed challenge run. */
+  private runMs = 0;
+  private hitsTaken = 0;
+  private challenge = false;
+  private challengeBossDown = false;
+  private runCheckpoint = 150;
+  private openedCrates = new Set<number>();
+  private tagArt = new Map<number, Phaser.GameObjects.Graphics>();
+  private dialogConfirm?: () => void;
   private tide = 0;
   private storageMessage = "";
   private water!: Phaser.GameObjects.Rectangle;
@@ -102,6 +130,20 @@ export class AnpingScene extends Phaser.Scene {
   private notice!: Phaser.GameObjects.Text;
   private noticeUntil = 0;
   constructor() { super("AnpingSolo"); }
+
+  /** Runs before every create(), including a restart for the timed challenge, so nothing carries over. */
+  init(data?: { challenge?: boolean }) {
+    this.challenge = !!data?.challenge;
+    this.challengeBossDown = false;
+    this.runCheckpoint = 150;
+    this.runMs = 0; this.hitsTaken = 0;
+    this.hp = 100; this.hurtAt = 0; this.attackAt = 0; this.facing = 1;
+    this.comboStep = 0; this.comboAt = 0; this.swingUntil = 0; this.dodgeUntil = 0; this.dodgeReadyAt = 0;
+    this.knockedUntil = 0; this.ghostAt = 0; this.chainHits = 0; this.chainAt = 0;
+    this.tide = 0; this.tideClock = 0; this.waterY = 660; this.submergedMs = 0; this.noticeUntil = 0;
+    this.dialog = undefined; this.dialogConfirm = undefined;
+    this.labels.clear(); this.markers.clear(); this.openedCrates.clear(); this.tagArt.clear();
+  }
 
   preload() {
     this.load.spritesheet("solo-player", `${ASSET}p8/characters/player/player_idle.png`, { frameWidth: 80, frameHeight: 80 });
@@ -151,13 +193,13 @@ export class AnpingScene extends Phaser.Scene {
     this.add.text(690, 215, "↑ 倉棧高架道", { fontFamily: font, fontSize: "18px", color: "#f2d5a0" });
     this.add.text(1570, 670, "退潮通道：水漲時請回到岸上", { fontFamily: font, fontSize: "18px", color: "#bad6cd" });
     if (this.has("bridge")) this.buildBridge();
-    this.hero = this.physics.add.sprite(this.progress.checkpoint, 420, "solo-player").setDisplaySize(56, 56).setDepth(8);
+    this.hero = this.physics.add.sprite(this.spawnX(), 420, "solo-player").setDisplaySize(56, 56).setDepth(8);
     this.hero.setSize(25, 44).setOffset(27, 25).setCollideWorldBounds(true).setVisible(false);
     this.heroArt = this.add.sprite(this.hero.x, this.hero.y, "solo-player").setScale(0.7).setDepth(8);
     playHeroPose(this.heroArt, "idle", "solo-player");
     this.physics.add.collider(this.hero, this.platforms);
     this.cameras.main.startFollow(this.hero, true, 0.12, 0.12, -180, 30);
-    this.keys = this.input.keyboard!.addKeys("A,D,W,E,K,J,L,Q,R,M,SHIFT,ESC,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = this.input.keyboard!.addKeys("A,D,W,E,F,K,J,L,Q,R,M,SHIFT,ESC,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
     for (const s of spots) {
       // Every spot stands on a floor whose top is 40 px below the spot's y.
       const a = spotArt[s.id];
@@ -171,6 +213,16 @@ export class AnpingScene extends Phaser.Scene {
       this.markers.set(s.id, marker);
       this.labels.set(s.id, this.add.text(s.x, Math.min(s.y - 43, marker.getTopCenter().y! - 14), s.label, { fontFamily: font, fontSize: "16px", color: "#fff0cc", backgroundColor: "#16332e" }).setOrigin(0.5));
     }
+    CRATE_MARKS.forEach((mark, i) => this.drawMark(this.add.graphics().setDepth(6), 2100 + i * 60, 436, mark, 0.85));
+    TAGS.forEach(([x, y], i) => {
+      if (this.has(`tag${i}`)) return;
+      const g = this.add.graphics().setPosition(x, y).setDepth(6);
+      g.fillStyle(0xffe08a, 0.25).fillCircle(0, 0, 15);
+      g.fillStyle(0xf3e2b0).fillRect(-7, -9, 14, 19).lineStyle(2, 0x8a6a3a).strokeRect(-7, -9, 14, 19);
+      g.fillStyle(0x5a4630).fillCircle(0, -5, 2).lineStyle(1, 0x5a4630).lineBetween(0, -5, -5, -16);
+      this.tweens.add({ targets: g, y: y - 6, yoyo: true, repeat: -1, duration: 700, ease: "Sine.easeInOut" });
+      this.tagArt.set(i, g);
+    });
     this.foes.onNotice = text => this.notify(text);
     for (const [x, minX, maxX] of [[1000, 960, 1130], [1260, 1180, 1420], [2140, 2060, 2230]]) this.spawnRat(x, minX, maxX, 500);
     // Hopping mist gel: one by the west steps, one on the warehouse loft.
@@ -187,13 +239,17 @@ export class AnpingScene extends Phaser.Scene {
         : this.add.rectangle(x, floorY, 26, 46, 0xa58a6c).setStrokeStyle(2, 0xd8c3a0);
       this.foes.add({ kind: "puppet", name: "霧化木偶", body, hp: 4, minX, maxX, floorY });
     }
-    if (!this.has("boss")) {
+    if (this.has("thiefStart") && !this.has("ledger")) this.spawnThief();
+    if (!this.has("boss") || this.challenge) {
       const body = this.art("solo-guardian")
         ? this.add.sprite(2450, 500, "solo-guardian").setOrigin(0.5, 0.95).setScale(0.9).play("solo-guardian-idle")
         : this.add.rectangle(2450, 500, 64, 60, 0x688fc0).setStrokeStyle(3, 0xc6e5ff);
       this.foes.add({ kind: "guardian", name: "霧潮守衛", body, hp: 24, minX: 2330, maxX: 2560, floorY: 500,
         onSummon: () => { this.spawnRat(2380, 2330, 2560, 500, "召喚霧化鼠"); this.spawnRat(2530, 2330, 2560, 500, "召喚霧化鼠"); },
-        onDefeat: () => { this.award("boss", 40); this.notify("霧潮守衛已擊退！前往信號鐘完成交接"); } });
+        onDefeat: () => {
+          if (this.challenge) { this.challengeBossDown = true; this.notify("守衛倒下了！快去敲信號鐘停錶"); return; }
+          this.award("boss", 40); this.notify("霧潮守衛已擊退！前往信號鐘完成交接");
+        } });
     }
     this.hud = this.add.text(18, 12, "", { fontFamily: font, fontSize: "17px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setScrollFactor(0).setDepth(30);
     this.prompt = this.add.text(480, 493, "", { fontFamily: font, fontSize: "18px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(30);
@@ -202,7 +258,8 @@ export class AnpingScene extends Phaser.Scene {
     this.add.text(18, 463, "A/D 移動 · W/空白 跳躍 · E 互動 · K 攻擊（連按三下重擊）· J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音", { fontFamily: font, fontSize: "14px", color: "#bad6cd" }).setScrollFactor(0).setDepth(30);
     this.updateLabels();
     this.input.keyboard!.on("keydown-ESC", () => this.closeDialog());
-    if (!this.has("intro")) this.show("安平試作關卡", "你受託找回一批走錯倉棧的貨物。\n先找帳房阿成，再聽聽船工與居民的線索。\n\n上方倉棧與下方潮間道可以探索；落水會回檢查點。\n年代與產業取材自史料；角色、貨單事件、潮霧敵人及機關為虛構。\n\n按 E 或 Esc 關閉。進度會自動儲存在這個瀏覽器。 ");
+    if (this.challenge) this.notify("計時挑戰開始！一路打到東碼頭，擊退守衛後敲鐘");
+    else if (!this.has("intro")) this.show("安平試作關卡", "你受託找回一批走錯倉棧的貨物。\n先找帳房阿成，再聽聽船工與居民的線索。\n\n上方倉棧與下方潮間道可以探索；落水會回檢查點。\n港區各處還藏著 5 張遺落的貨籤，找找看。\n年代與產業取材自史料；角色、貨單事件、潮霧敵人及機關為虛構。\n\n按 E 或 Esc 關閉。進度會自動儲存在這個瀏覽器。 ");
   }
 
   /** True when a texture actually loaded (a failed load leaves no texture behind). */
@@ -251,7 +308,7 @@ export class AnpingScene extends Phaser.Scene {
   }
   private updateLabels() {
     for (const s of spots) {
-      this.labels.get(s.id)?.setText(`${s.label}${this.has(s.id) ? " ✓" : ""}`).setVisible(this.shown(s));
+      this.labels.get(s.id)?.setText(`${s.label}${this.has(s.id) ? " ✓" : ""}`).setVisible(this.shown(s) && !s.hideLabel);
       this.markers.get(s.id)?.setVisible(this.shown(s));
     }
   }
@@ -263,11 +320,113 @@ export class AnpingScene extends Phaser.Scene {
     this.dialog = this.add.container(0, 0, [bg, t, b]).setScrollFactor(0).setDepth(100);
     this.physics.pause();
   }
-  private closeDialog() { this.dialog?.destroy(true); this.dialog = undefined; this.physics.resume(); }
+  private closeDialog() { this.dialog?.destroy(true); this.dialog = undefined; this.dialogConfirm = undefined; this.physics.resume(); }
+  /** A clickable button inside the open dialog; F does the same. */
+  private dialogButton(text: string, x: number, y: number, action: () => void) {
+    const b = this.add.text(x, y, `[ ${text}（F） ]`, { fontFamily: font, fontSize: "24px", color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 18, y: 12 } }).setInteractive({ useHandCursor: true });
+    b.on("pointerdown", action);
+    this.dialog?.add(b);
+    this.dialogConfirm = action;
+  }
+  /** Paint a 箱記 on a little plank. `size` 1 is about 30 px. */
+  private drawMark(g: Phaser.GameObjects.Graphics, cx: number, cy: number, mark: number, size = 1) {
+    const k = size;
+    const { shape, color } = MARKS[mark];
+    g.fillStyle(0xf0dfb4).fillRect(cx - 15 * k, cy - 15 * k, 30 * k, 30 * k).lineStyle(2, 0x5a4630).strokeRect(cx - 15 * k, cy - 15 * k, 30 * k, 30 * k);
+    if (shape === "sail") {
+      g.fillStyle(color).fillTriangle(cx - 1 * k, cy - 11 * k, cx - 1 * k, cy + 4 * k, cx + 10 * k, cy + 4 * k);
+      g.fillTriangle(cx - 4 * k, cy - 7 * k, cx - 4 * k, cy + 4 * k, cx - 11 * k, cy + 4 * k);
+      g.fillRect(cx - 11 * k, cy + 6 * k, 22 * k, 4 * k);
+    } else {
+      g.lineStyle(3 * k, color).lineBetween(cx, cy - 8 * k, cx, cy + 9 * k).lineBetween(cx - 6 * k, cy - 4 * k, cx + 6 * k, cy - 4 * k);
+      g.strokeCircle(cx, cy - 10 * k, 2.5 * k);
+      g.beginPath().arc(cx, cy + 1 * k, 9 * k, 0.15 * Math.PI, 0.85 * Math.PI).strokePath();
+    }
+    return g;
+  }
+  /** The ledger's mark for this save, picked once at random so the right crate differs between players. */
+  private markId() {
+    const found = this.progress.flags.find(f => /^mark[0-3]$/.test(f));
+    if (found) return Number(found.slice(4));
+    const pick = Phaser.Math.Between(0, 3);
+    this.award(`mark${pick}`);
+    return pick;
+  }
+  private showLedger(first: boolean) {
+    this.show("貨單片段｜查驗線索", `${first ? "你從偷單鼠嘴裡搶回了貨單！\n\n" : ""}虛構貨單：目的地是東碼頭倉棧。\n東碼頭有四個貨箱，要找出箱記和右邊這個「形狀、顏色都一樣」的那箱。\n開錯箱子會竄出霧化鼠。按 Q 隨時可以再看貨單。\n\n史實背景：洋行、倉棧與海運共同支撐開港後的貿易網絡。`);
+    this.dialog?.add(this.drawMark(this.add.graphics(), 810, 150, this.markId(), 1.8));
+  }
+  private spawnThief() {
+    const body = this.art("solo-rat")
+      ? this.add.sprite(THIEF_ROUTE[0].x, THIEF_ROUTE[0].y, "solo-rat").setOrigin(0.5, 0.92).setScale(0.9).play("solo-rat-idle")
+      : this.add.rectangle(THIEF_ROUTE[0].x, THIEF_ROUTE[0].y, 36, 32, 0xd9a54f).setStrokeStyle(2, 0xffe08a);
+    this.foes.add({ kind: "thief", name: "偷單鼠（叼著貨單）", body, hp: 4, minX: 1000, maxX: 1445, floorY: THIEF_ROUTE[0].y, facesLeft: true,
+      route: THIEF_ROUTE, arena: { minX: 960, maxX: 1130 },
+      onDefeat: () => this.time.delayedCall(380, () => { this.award("ledger", 20); this.showLedger(true); }) });
+  }
+  private checkCrate(i: number) {
+    const x = 2100 + i * 60;
+    if (!this.has("ledger")) { this.show("待驗貨箱", "缺少貨單，請先到高架倉棧找貨單箱。"); return; }
+    if (this.has("cargo")) { this.show("貨物已核對", "往右處理霧潮守衛，再敲響信號鐘。"); return; }
+    if (this.openedCrates.has(i)) { this.notify("這是空箱。按 Q 再對照一次貨單上的箱記"); return; }
+    if (CRATE_MARKS[i] === this.markId()) {
+      this.award("cargo", 30); this.progress.checkpoint = 2200; this.save();
+      this.show("箱記核對完成", "貨單與貨箱一致！\n東碼頭已設為檢查點。守衛是遊戲虛構，並非歷史人物或族群。\nK 普攻（連按三下第三下是重擊）；J 範圍技能；L 或 Shift 閃避。\n霧潮守衛閃紅「!」會衝撞，喊「跳！」會掀潮浪；半血會召喚幫手，漲潮時更兇。");
+      return;
+    }
+    this.openedCrates.add(i);
+    this.spawnRat(x, x - 70, x + 70, 500);
+    this.cameras.main.shake(120, 0.005);
+    this.notify("箱記不對！箱子裡竄出一隻霧化鼠（不扣獎勵）");
+  }
+  private bestRank(prefix: string): Rank | undefined { return RANKS.find(r => this.has(`${prefix}${r}`)); }
+  /** Grade a run and keep the best grade as a flag such as `rankA` or `challengeRankS`. */
+  private grade(kind: "story" | "challenge") {
+    const secs = this.runMs / 1000;
+    const limits = RANK_LIMITS[kind];
+    const rank: Rank = secs <= limits.S[0] && this.hitsTaken <= limits.S[1] ? "S" : secs <= limits.A[0] && this.hitsTaken <= limits.A[1] ? "A" : "B";
+    const prefix = kind === "story" ? "rank" : "challengeRank";
+    const best = this.bestRank(prefix);
+    if (!best || RANKS.indexOf(rank) < RANKS.indexOf(best)) this.award(`${prefix}${rank}`);
+    const clock = `${Math.floor(secs / 60)} 分 ${Math.floor(secs % 60)} 秒`;
+    return { rank, text: `評等 ${rank}（用時 ${clock}・受傷 ${this.hitsTaken} 次）　最佳 ${this.bestRank(prefix)}` };
+  }
+  private offerChallenge() {
+    const l = RANK_LIMITS.challenge;
+    this.show("計時挑戰", `從西碼頭重新出發，所有敵人和霧潮守衛都會復活。\n一路打到東碼頭，擊退守衛後敲鐘停錶。\n任務、藏物和金幣都不會被重設。\n\nS：${l.S[0]} 秒內、受傷不超過 ${l.S[1]} 次　A：${l.A[0]} 秒內、受傷不超過 ${l.A[1]} 次\n最佳紀錄：${this.bestRank("challengeRank") ?? "尚無"}`);
+    this.dialogButton("開始挑戰", 330, 372, () => { this.feel.clear(); this.scene.restart({ challenge: true }); });
+  }
+  private finishChallenge() {
+    const { rank, text } = this.grade("challenge");
+    this.challenge = false;
+    this.feel.audio.playLevelUpSound();
+    this.show(`挑戰完成：${rank}`, `${text}\n\n${rank === "S" ? "完美！港口的霧都被你打散了。" : "再試一次，少受點傷、跑快一點就能升級。"}\n再按一次信號鐘可以重新挑戰。`);
+  }
+  private spawnX() { return this.challenge ? this.runCheckpoint : this.progress.checkpoint; }
+  private showNotes() {
+    const tags = TAGS.filter((_, i) => this.has(`tag${i}`)).length;
+    const ledger = this.has("ledger") ? "已取回，箱記畫在右邊" : this.has("thiefStart") ? "被偷單鼠叼走了，快追" : "尚未找到";
+    this.show("探索筆記", `目標：${this.objective()}\n貨單：${ledger}\n家書：${this.has("returned") ? "已交還" : this.has("letter") ? "已找到，請交給阿秀" : "尚未找到"}\n遺落的貨籤：${tags}/5\n單據：${this.has("huweiCrate") ? "1/6 誤卸書冊箱・收件地 滬尾" : "尚未取得"}\n評等：故事 ${this.bestRank("rank") ?? "—"}・計時挑戰 ${this.bestRank("challengeRank") ?? "—"}\n\n史料背景：臺南市安平區公所古蹟導覽、南市文資處《貿易推手──安平洋行》。\n角色、家書、貨籤、機關與怪物皆屬虛構。進度只存在此瀏覽器。`);
+    if (this.has("ledger")) this.dialog?.add(this.drawMark(this.add.graphics(), 810, 150, this.markId(), 1.8));
+  }
+  private pickTags() {
+    for (const [i, g] of this.tagArt) {
+      if (Math.abs(TAGS[i][0] - this.hero.x) > 26 || Math.abs(TAGS[i][1] - this.hero.y) > 40) continue;
+      this.tagArt.delete(i);
+      this.award(`tag${i}`, 5);
+      this.feel.burst(g.x, g.y, 0xffe08a);
+      g.destroy();
+      this.feel.audio.playVolumePreview();
+      const n = TAGS.filter((_, j) => this.has(`tag${j}`)).length;
+      if (n === TAGS.length) { this.award("tagsAll", 30); this.feel.audio.playLevelUpSound(); this.notify("遺落的貨籤全部找齊！額外獲得 30 金幣"); }
+      else this.notify(`撿到遺落的貨籤 ${n}/${TAGS.length}（+5 金幣）`);
+    }
+  }
   private objective() {
     if (!this.has("clerk")) return "向帳房阿成詢問貨物";
-    if (!this.has("ledger")) return "走倉棧高架道，找到貨單箱";
-    if (!this.has("cargo")) return "參考船工線索越過斷橋，查驗東側貨箱";
+    if (this.challenge) return this.challengeBossDown ? "計時挑戰：敲響東碼頭信號鐘停錶" : "計時挑戰：一路打到東碼頭，擊退霧潮守衛";
+    if (!this.has("ledger")) return this.has("thiefStart") ? "貨單被叼走了！追上偷單鼠，把貨單搶回來" : "走倉棧高架道，找到貨單箱";
+    if (!this.has("cargo")) return "越過斷橋，到東碼頭找出箱記和貨單一樣的貨箱（Q 看貨單）";
     if (!this.has("boss")) return "擊退東碼頭的霧潮守衛（虛構）";
     if (!this.has("clear")) return "敲響東碼頭信號鐘，完成交接";
     if (!this.has("huweiCrate")) return "東碼頭還有一箱誤卸的貨，去看看";
@@ -275,44 +434,51 @@ export class AnpingScene extends Phaser.Scene {
     return "安平篇完成！滬尾關製作中，可繼續探索藏物或回訪居民";
   }
   private interact(id: string) {
+    if (id.startsWith("crate")) { this.checkCrate(Number(id.slice(5))); return; }
     switch (id) {
       case "clerk": this.award("intro"); this.award(id); this.show("帳房阿成｜貨物去了哪？", "安平開港後，港區的海關、洋行與倉棧連接海外貿易。\n這批貨的記錄留在高架倉棧，請先找貨單，再查東碼頭貨箱。\n\n提示：往右找到木台，逐層跳上倉棧。沿地面無法直接通過缺口。"); break;
       case "boatman": this.award(id); this.show("船工阿水｜看潮行路", "港口運輸也仰賴熟悉水路的勞動者。\n東邊棧橋斷了：你可以取工具修橋，或等退潮走下方通道。\n\n退潮可通行，漲潮時請走棧橋或回到岸上。\n看藍色水面：一循環 36 秒，前 24 秒退潮，最後 4 秒會預警。\n對話期間潮汐暫停，不用急著讀完。"); break;
       case "resident": this.award(id); this.progress.checkpoint = 1100; this.save(); this.show("居民阿秀｜港口不只有商人", "貨物搬運、倉儲與市街生活彼此相連；這些工作讓貿易成為可能。\n\n我把一封家書收在東邊潮間道的藏物處。若順路，請替我找回。\n這封家書與人物都是虛構，用來呈現港區居民的生活視角。\n\n檢查點已設在倉棧下方。"); break;
       case "supplies": this.award(id, 15); this.hp = 100; this.show("工具匣", "取得修橋工具，並恢復體力。\n可在東側斷橋前按 E 修復棧橋，打開永久捷徑。 "); break;
-      case "ledger": if (!this.has("clerk")) { this.show("貨單箱", "先向西側帳房確認委託，才能查閱貨單。"); break; } this.award(id, 20); this.show("貨單片段｜查驗線索", "虛構貨單：目的地為東碼頭倉棧，箱記是「帆船」。\n請到貨箱前依照箱記查驗，避免再送錯貨。\n\n史實背景：洋行、倉棧與海運共同支撐開港後的貿易網絡。"); break;
+      case "ledger":
+        if (!this.has("clerk")) { this.show("貨單箱", "先向西側帳房確認委託，才能查閱貨單。"); break; }
+        if (this.has("ledger")) { this.showLedger(false); break; }
+        if (this.has("thiefStart")) { this.show("空的貨單箱", "貨單還在偷單鼠嘴裡！牠往倉棧右邊跳下去了，快追。"); break; }
+        this.award("thiefStart"); this.spawnThief(); this.cameras.main.shake(160, 0.006);
+        this.show("貨單被叼走了！", "你剛打開貨單箱，一隻霧化鼠就叼走了貨單！\n\n追上偷單鼠：牠會從倉棧跳到下層。\n跑不贏牠也別急，牠逃到盡頭就會轉身和你打。\n打倒牠就能拿回貨單。");
+        break;
       case "bridge": if (this.has(id)) { this.show("棧橋已修復", "高處捷徑已開通，往返不必等待潮位。"); break; } if (!this.has("supplies")) { this.show("斷橋", "需要高架道木台上的工具匣。也可以等低潮走下方通道。"); break; } this.award(id); this.buildBridge(); this.show("棧橋修復", "現在可以從棧橋通往東碼頭，也可從下方回訪潮間藏物。"); break;
       case "letter": if (!this.has("resident")) { this.show("潮間藏物", "有居民留下的封存物，先找高架倉棧的阿秀確認。"); break; } this.award(id, 30); this.show("家書｜可選探索", "找到阿秀的家書：『船期又改了，等貨卸完，我就回家吃飯。』\n\n這是虛構文本，提醒我們港口史也包含勞動者與家庭。\n回訪阿秀可以完成支線。"); break;
-      case "cargo": if (!this.has("ledger")) { this.show("待驗貨箱", "缺少貨單，請先走高架道查閱記錄。"); break; } if (this.has(id)) { this.show("貨物已核對", "往右處理霧潮守衛，再敲響信號鐘。"); break; } this.chooseCargo(); break;
-      case "bell": if (!this.has("cargo") || !this.has("boss")) { this.show("交接尚未完成", "先依貨單查驗東碼頭貨箱，並擊退旁邊的霧潮守衛。"); break; } this.award("clear", 50); this.show("安平交接完成", `你找回貨單、查驗貨箱，讓港區恢復運作。\n\n回顧：安平如何連接海外？海關、洋行、倉棧與航運形成網絡。\n還有哪些人在支撐港口？船工、搬運者、帳房與居民。\n\n探索 ${["boatman", "resident", "supplies", "bridge", "letter", "returned"].filter(x => this.has(x)).length}/6；金幣 ${this.progress.gold}。\n\n東碼頭盡頭，好像還有一箱沒人認領的貨。`); break;
+      case "bell":
+        if (this.challenge) { if (!this.challengeBossDown) { this.show("還不能停錶", "先擊退霧潮守衛，再敲鐘停錶。"); break; } this.finishChallenge(); break; }
+        if (this.has("clear")) { this.offerChallenge(); break; }
+        if (!this.has("cargo") || !this.has("boss")) { this.show("交接尚未完成", "先依貨單查驗東碼頭貨箱，並擊退旁邊的霧潮守衛。"); break; }
+        this.award("clear", 50); this.show("安平交接完成", `你找回貨單、查驗貨箱，讓港區恢復運作。\n\n${this.grade("story").text}\n遺落的貨籤 ${TAGS.filter((_, i) => this.has(`tag${i}`)).length}/5。再按一次信號鐘可以挑戰計時模式。\n\n回顧：安平如何連接海外？海關、洋行、倉棧與航運形成網絡。\n還有哪些人在支撐港口？船工、搬運者、帳房與居民。\n\n探索 ${["boatman", "resident", "supplies", "bridge", "letter", "returned"].filter(x => this.has(x)).length}/6；金幣 ${this.progress.gold}。\n\n東碼頭盡頭，好像還有一箱沒人認領的貨。`); break;
       case "huweiCrate": this.award(id); this.show("誤卸書冊箱｜收件地：滬尾", "帳房阿成託人送來口信：\n交接的貨單背面還記著一箱藥品與書冊，收件地寫著「滬尾」，卻被誤卸在東碼頭。\n\n你收下這張貨單（單據 1/6），也接下把箱子送到滬尾的委託。\n東碼頭盡頭有北上的船班。\n\n貨單、書冊箱與這趟託運都是遊戲虛構情節。"); break;
       case "northShip": this.award(id); this.show("下一站：滬尾（1882）", "你帶著藥品書冊箱，登上北上的船。\n\n滬尾關卡製作中，敬請期待。\n安平的任務、藏物與金幣都已保存，可以留下來繼續探索。\n\n船班與航程是遊戲情節。"); break;
     }
     if (id === "resident" && this.has("letter")) { this.award("returned", 20); this.show("阿秀｜家書回來了", "謝謝你。這座港口有遠洋貿易，也有等人回家的日常。\n\n支線完成，獲得 20 金幣。家書已收錄於 Q 探索筆記。"); }
   }
-  private chooseCargo() {
-    this.show("依貨單查驗箱記", "請選擇與貨單一致的箱記（點擊下方選項）：");
-    ["茶葉", "帆船", "木槌"].forEach((v, i) => {
-      const b = this.add.text(170 + i * 240, 290, `[ ${v} ]`, { fontFamily: font, fontSize: "26px", color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 20, y: 15 } }).setInteractive({ useHandCursor: true });
-      b.on("pointerdown", () => { if (i === 1) { this.award("cargo", 30); this.progress.checkpoint = 2200; this.save(); this.show("箱記核對完成", "貨單與貨箱一致！\n東碼頭已設為檢查點。守衛是遊戲虛構，並非歷史人物或族群。\nK 普攻（連按三下第三下是重擊）；J 範圍技能；L 或 Shift 閃避。\n霧潮守衛閃紅「!」會衝撞，喊「跳！」會掀潮浪；半血會召喚幫手，漲潮時更兇。"); } else this.show("再看一次貨單", "這個箱記與貨單不符，不扣獎勵。\n貨單記的是「帆船」。再按 E 查驗即可。"); });
-      this.dialog!.add(b);
-    });
-  }
   private respawn(reason = "手動返回檢查點") {
-    this.hero.setPosition(this.progress.checkpoint, 420).setVelocity(0, 0);
+    this.hero.setPosition(this.spawnX(), 420).setVelocity(0, 0);
     this.hp = 100; this.hurtAt = this.time.now + 2500; this.submergedMs = 0;
     this.knockedUntil = 0; this.dodgeUntil = 0; this.swingUntil = 0;
     this.foes.clearProjectiles();
     this.heroArt.setPosition(this.hero.x, this.hero.y);
     const place: Record<number, string> = { 150: "西碼頭", 510: "船工木台旁", 1100: "倉棧下方", 1500: "棧橋入口", 2200: "東碼頭" };
-    this.show("已返回檢查點", `${reason}\n\n回到${place[this.progress.checkpoint]}，體力已恢復。\n任務、藏物與金幣都保留，不扣獎勵。\n\n按 E 或 Esc 繼續。`);
+    this.show("已返回檢查點", `${reason}\n\n回到${place[this.spawnX()] ?? "檢查點"}，體力已恢復。\n任務、藏物與金幣都保留，不扣獎勵。\n\n按 E 或 Esc 繼續。`);
   }
 
   update(time: number, delta: number) {
     if (!this.hero) return;
-    if (this.dialog) { if (Phaser.Input.Keyboard.JustDown(this.keys.E)) this.closeDialog(); return; }
+    if (this.dialog) {
+      if (this.dialogConfirm && Phaser.Input.Keyboard.JustDown(this.keys.F)) { this.dialogConfirm(); return; }
+      if (Phaser.Input.Keyboard.JustDown(this.keys.E)) this.closeDialog();
+      return;
+    }
     if (this.feel.frozen(time)) return;
     this.tideClock += Math.min(delta, 100);
+    this.runMs += Math.min(delta, 100);
     this.tide = this.tideClock % TIDE_PERIOD;
     const low = this.tide < LOW_TIDE_MS;
     const warning = low && this.tide > LOW_TIDE_MS - 4000;
@@ -354,15 +520,21 @@ export class AnpingScene extends Phaser.Scene {
         : this.hero.x > 970 && this.hero.x < 1450 ? 1100
           : this.hero.x > 480 && this.hero.x < 780 ? 510 : 0
       : 0;
-    if (checkpoint && checkpoint > this.progress.checkpoint) { this.progress.checkpoint = checkpoint; this.save(); this.notify("檢查點已更新，失足後會從附近重新出發"); }
+    if (checkpoint && checkpoint > this.spawnX()) {
+      if (this.challenge) this.runCheckpoint = checkpoint; else { this.progress.checkpoint = checkpoint; this.save(); }
+      this.notify("檢查點已更新，失足後會從附近重新出發");
+    }
+    this.pickTags();
     // Closest visible spot wins, so neighbouring spots on the east pier don't shadow each other.
     const near = spots.filter(s => this.shown(s) && Math.abs(s.x - this.hero.x) < 65 && Math.abs(s.y - this.hero.y) < 80)
       .sort((a, b) => Math.abs(a.x - this.hero.x) - Math.abs(b.x - this.hero.x))[0];
     this.prompt.setText(near ? `E · ${near.label}` : "探索高架倉棧與潮間通道");
     if (near && Phaser.Input.Keyboard.JustDown(this.keys.E)) this.interact(near.id);
-    if (Phaser.Input.Keyboard.JustDown(this.keys.Q)) this.show("探索筆記", `目標：${this.objective()}\n貨單：${this.has("ledger") ? "東碼頭・帆船箱記" : "尚未找到"}\n家書：${this.has("returned") ? "已交還" : this.has("letter") ? "已找到，請交給阿秀" : "尚未找到"}\n單據：${this.has("huweiCrate") ? "1/6 誤卸書冊箱・收件地 滬尾" : "尚未取得"}\n\n史料背景：臺南市安平區公所古蹟導覽、南市文資處《貿易推手──安平洋行》。\n角色、家書、機關與怪物皆屬虛構。進度只存在此瀏覽器。`);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.Q)) this.showNotes();
     if (this.fight(time, delta, !low)) return;
-    this.hud.setText(`安平・單人探索   體力 ${this.hp}/100   金幣 ${this.progress.gold}   ${warning ? "⚠ 即將漲潮" : low ? "退潮・通道可走" : "漲潮・請走棧橋"} ${Math.ceil((low ? LOW_TIDE_MS - this.tide : TIDE_PERIOD - this.tide) / 1000)}秒\n${this.objective()}   ｜${this.storageMessage}`);
+    const tagCount = TAGS.filter((_, i) => this.has(`tag${i}`)).length;
+    const clock = this.challenge ? `   ⏱ ${(this.runMs / 1000).toFixed(1)} 秒` : "";
+    this.hud.setText(`安平・${this.challenge ? "計時挑戰" : "單人探索"}   體力 ${this.hp}/100   金幣 ${this.progress.gold}   貨籤 ${tagCount}/5${clock}   ${warning ? "⚠ 即將漲潮" : low ? "退潮・通道可走" : "漲潮・請走棧橋"} ${Math.ceil((low ? LOW_TIDE_MS - this.tide : TIDE_PERIOD - this.tide) / 1000)}秒\n${this.objective()}   ｜${this.storageMessage}`);
     this.syncHeroArt(time);
   }
 
@@ -405,7 +577,7 @@ export class AnpingScene extends Phaser.Scene {
     }
     for (const hit of this.foes.update(time, delta, { x: this.hero.x, y: this.hero.y }, { highTide })) {
       if (time <= this.hurtAt) continue;
-      this.hp -= hit.damage; this.hurtAt = time + 1000;
+      this.hp -= hit.damage; this.hurtAt = time + 1000; this.hitsTaken++;
       this.knockedUntil = time + 260;
       this.hero.setVelocity(Math.sign(this.hero.x - hit.fromX || -this.facing) * 260, -230);
       this.feel.floatText(this.hero.x, this.hero.y, `−${hit.damage}`, "#ff9797");

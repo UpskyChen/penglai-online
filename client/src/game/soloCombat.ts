@@ -148,7 +148,7 @@ export class SoloCombatFeel {
   toggleMute() { this.audio.setMuted(!this.audio.isMuted()); return this.audio.isMuted(); }
 }
 
-export type SoloEnemyKind = "rat" | "slime" | "puppet" | "guardian";
+export type SoloEnemyKind = "rat" | "slime" | "puppet" | "guardian" | "thief";
 type EnemyState = "patrol" | "chase" | "windup" | "lunge" | "recover" | "dead";
 type EnemyBody = Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle;
 type BossMove = "dash" | "wave";
@@ -183,6 +183,10 @@ export interface SoloEnemy {
   phase: 1 | 2;
   enraged: boolean;
   engaged: boolean;
+  /** Thief only: the escape path and where it makes its last stand. */
+  route?: { x: number; y: number }[];
+  routeIndex: number;
+  arena?: { minX: number; maxX: number };
   bar: Phaser.GameObjects.Graphics;
   label: Phaser.GameObjects.Text;
   alert: Phaser.GameObjects.Text;
@@ -202,6 +206,9 @@ export interface SoloEnemyOptions {
   onDefeat?: () => void;
   /** Guardian only: called once when it drops to half health. */
   onSummon?: () => void;
+  /** Thief only: runs along these floor points (x, floor top) when the hero comes near, then fights in `arena`. */
+  route?: { x: number; y: number }[];
+  arena?: { minX: number; maxX: number };
 }
 
 export interface HeroState { x: number; y: number }
@@ -219,6 +226,7 @@ const tuning: Record<SoloEnemyKind, Tuning> = {
   rat: { patrol: 55, chase: 105, sight: 230, reach: 80, windup: 420, lunge: 400, lungeMs: 230, recover: 650, contact: 12, lungeDamage: 15, halfWidth: 30, color: 0xf0bac1 },
   slime: { patrol: 90, chase: 150, sight: 260, reach: 0, windup: 0, lunge: 0, lungeMs: 0, recover: 0, contact: 10, lungeDamage: 10, halfWidth: 26, color: 0xa8d8d5 },
   puppet: { patrol: 35, chase: 70, sight: 340, reach: 130, windup: 520, lunge: 0, lungeMs: 0, recover: 500, contact: 8, lungeDamage: 8, halfWidth: 22, color: 0xd8c3a0 },
+  thief: { patrol: 0, chase: 150, sight: 230, reach: 80, windup: 420, lunge: 380, lungeMs: 230, recover: 650, contact: 8, lungeDamage: 12, halfWidth: 30, color: 0xffd27a },
   guardian: { patrol: 45, chase: 60, sight: 330, reach: 150, windup: 650, lunge: 480, lungeMs: 450, recover: 700, contact: 18, lungeDamage: 22, halfWidth: 50, color: 0xc6e5ff }
 };
 
@@ -230,6 +238,7 @@ interface Wave { body: Phaser.GameObjects.Rectangle; vx: number; until: number; 
  * - 鼠 (rat): patrols, chases, warns with a red flash and "!", then lunges.
  * - 凝膠 (slime): moves only by hopping, hops faster toward the hero.
  * - 木偶 (puppet): keeps its distance and throws mist balls; a swing cuts them.
+ * - 偷單鼠 (thief): runs off along a fixed path when the hero comes near, then fights like a rat.
  * - 守衛 (guardian): telegraphed dash ("!") and ground wave ("跳！"); at half health it calls
  *   for help, and at high tide it gets faster and hits harder.
  */
@@ -251,7 +260,7 @@ export class SoloEnemies {
       hp: o.hp, maxHp: o.hp, minX: o.minX, maxX: o.maxX, floorY: o.floorY,
       dir: -1, vx: 0, state: "patrol", stateUntil: 0, hitAt: 0,
       hopY: 0, hopStart: 0, hopEnd: 0, nextActionAt: 0, phase: 1, enraged: false, engaged: false,
-      onDefeat: o.onDefeat, onSummon: o.onSummon,
+      onDefeat: o.onDefeat, onSummon: o.onSummon, route: o.route, routeIndex: 0, arena: o.arena,
       bar: this.scene.add.graphics().setDepth(12),
       label: this.scene.add.text(body.x, 0, o.name, { fontFamily: this.font, fontSize: "14px", color: "#ffdbd7", backgroundColor: "#16332e" }).setOrigin(0.5).setDepth(12),
       alert: this.scene.add.text(body.x, 0, "!", { fontFamily: this.font, fontSize: "30px", color: "#ff6a5f", stroke: "#102a2e", strokeThickness: 5 }).setOrigin(0.5).setDepth(13).setVisible(false)
@@ -273,7 +282,8 @@ export class SoloEnemies {
       const move = e.kind === "slime" ? this.slime(e, time, hero, sameLevel)
         : e.kind === "puppet" ? this.puppet(e, time, hero, sameLevel)
           : e.kind === "guardian" ? this.guardian(e, time, hero, sameLevel, world.highTide)
-            : this.rat(e, time, hero, sameLevel);
+            : e.kind === "thief" && this.fleeing(e) ? this.flee(e, time, hero)
+              : this.rat(e, time, hero, sameLevel);
       // Knockback decays smoothly; enemies never leave their own floor.
       e.vx *= Math.exp(-9 * dt);
       if (Math.abs(e.vx) < 8) e.vx = 0;
@@ -292,8 +302,34 @@ export class SoloEnemies {
     return hits;
   }
 
+  private fleeing(e: SoloEnemy) { return !!e.route && e.routeIndex < e.route.length - 1; }
+
+  /** Thief: stays a step ahead along its path, waits when the hero falls behind, then stands and fights. */
+  private flee(e: SoloEnemy, time: number, hero: HeroState) {
+    const route = e.route!;
+    const from = route[e.routeIndex];
+    const to = route[e.routeIndex + 1];
+    // Drops between floors follow a falling curve rather than a straight slope.
+    const p = Phaser.Math.Clamp((e.body.x - from.x) / (to.x - from.x || 1), 0, 1);
+    e.floorY = from.y + (to.y - from.y) * (to.y > from.y ? p * p : p);
+    if (Math.abs(e.body.x - to.x) < 4) {
+      e.body.x = to.x; e.floorY = to.y; e.routeIndex++;
+      if (!this.fleeing(e)) {
+        if (e.arena) { e.minX = e.arena.minX; e.maxX = e.arena.maxX; }
+        e.state = "chase";
+        this.onNotice?.(`${e.name}被逼到角落，轉身要咬人了！`);
+      }
+      return 0;
+    }
+    if (e.state === "recover") { if (time >= e.stateUntil) e.state = "patrol"; return 0; }
+    const dir: 1 | -1 = to.x >= e.body.x ? 1 : -1;
+    const near = Math.hypot(hero.x - e.body.x, hero.y - (e.floorY - 20)) < tuning.thief.sight;
+    e.dir = near ? dir : (hero.x >= e.body.x ? 1 : -1);
+    return near ? dir * tuning.thief.chase : 0;
+  }
+
   private rat(e: SoloEnemy, time: number, hero: HeroState, sameLevel: boolean) {
-    const t = tuning.rat;
+    const t = tuning[e.kind === "thief" ? "thief" : "rat"];
     const dx = hero.x - e.body.x;
     const adx = Math.abs(dx);
     if (e.state === "patrol") {
@@ -469,7 +505,8 @@ export class SoloEnemies {
       e.hp -= o.damage;
       e.hitAt = time + 90;
       const armoured = e.kind === "guardian" && (e.state === "windup" || e.state === "lunge");
-      e.vx = facing * o.knock * (armoured ? 0.25 : e.kind === "guardian" ? 0.6 : 1);
+      // A fleeing thief is never knocked off its path.
+      e.vx = this.fleeing(e) ? 0 : facing * o.knock * (armoured ? 0.25 : e.kind === "guardian" ? 0.6 : 1);
       if (!armoured) { e.state = "recover"; e.stateUntil = time + (o.heavy ? 420 : 240); e.hopEnd = 0; e.hopY = 0; }
       const midY = e.body.getCenter().y!;
       this.feel.impact(e.body.x, midY, o.heavy);
