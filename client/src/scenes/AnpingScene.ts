@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { TouchControls, type TouchAction } from "../game/touchControls";
 import { createSoloCombatAnims, playHeroPose, preloadSoloCombat, SoloCombatFeel, SoloEnemies, type HeroPose } from "../game/soloCombat";
 
 const SAVE = "penglai-anping-solo-v1";
@@ -129,11 +130,19 @@ export class AnpingScene extends Phaser.Scene {
   private tideClock = 0;
   private notice!: Phaser.GameObjects.Text;
   private noticeUntil = 0;
+  private keyHint!: Phaser.GameObjects.Text;
+  private touch!: TouchControls;
+  /** This frame's touch taps (empty on desktop). */
+  private taps = new Set<TouchAction>();
+  /** A tap outside the dialog's own buttons closes it on the next update, like E. */
+  private tapClose = false;
+  private readonly unlockAudio = () => this.feel.audio.unlock();
   constructor() { super("AnpingSolo"); }
 
   /** Runs before every create(), including a restart for the timed challenge, so nothing carries over. */
   init(data?: { challenge?: boolean }) {
     this.challenge = !!data?.challenge;
+    this.tapClose = false;
     this.challengeBossDown = false;
     this.runCheckpoint = 150;
     this.runMs = 0; this.hitsTaken = 0;
@@ -255,13 +264,26 @@ export class AnpingScene extends Phaser.Scene {
     this.prompt = this.add.text(480, 493, "", { fontFamily: font, fontSize: "18px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(30);
     this.comboText = this.add.text(940, 70, "", { fontFamily: font, fontSize: "30px", color: "#ffd36d", stroke: "#102a2e", strokeThickness: 5 }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(30);
     this.notice = this.add.text(480, 100, "", { fontFamily: font, fontSize: "20px", color: "#ffe6a8", backgroundColor: "#102a2e", padding: { x: 14, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(40).setVisible(false);
-    this.add.text(18, 463, "A/D 移動 · W/空白 跳躍 · E 互動 · K 攻擊（連按三下重擊）· J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音", { fontFamily: font, fontSize: "14px", color: "#bad6cd" }).setScrollFactor(0).setDepth(30);
+    this.keyHint = this.add.text(18, 463, "A/D 移動 · W/空白 跳躍 · E 互動 · K 攻擊（連按三下重擊）· J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音", { fontFamily: font, fontSize: "14px", color: "#bad6cd" }).setScrollFactor(0).setDepth(30);
     this.updateLabels();
     this.input.keyboard!.on("keydown-ESC", () => this.closeDialog());
+    this.touch = new TouchControls(this, font, () => {
+      // Touch mode: the key list is unreadable on a phone and the buttons already say what they do.
+      this.keyHint.setVisible(false);
+      this.prompt.setFontSize(22).setY(512);
+    });
+    this.input.on("pointerdown", (_p: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
+      if (this.touch.enabled && this.dialog && !over.some(o => this.dialog!.exists(o))) this.tapClose = true;
+    });
+    // First touch unlocks sound on phones (iOS stays silent otherwise). Desktop mouse and keys are untouched.
+    window.addEventListener("touchend", this.unlockAudio, { passive: true });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => window.removeEventListener("touchend", this.unlockAudio));
     if (this.challenge) this.notify("計時挑戰開始！一路打到東碼頭，擊退守衛後敲鐘");
-    else if (!this.has("intro")) this.show("安平試作關卡", "你受託找回一批走錯倉棧的貨物。\n先找帳房阿成，再聽聽船工與居民的線索。\n\n上方倉棧與下方潮間道可以探索；落水會回檢查點。\n港區各處還藏著 5 張遺落的貨籤，找找看。\n年代與產業取材自史料；角色、貨單事件、潮霧敵人及機關為虛構。\n\n按 E 或 Esc 關閉。進度會自動儲存在這個瀏覽器。 ");
+    else if (!this.has("intro")) this.show("安平試作關卡", `你受託找回一批走錯倉棧的貨物。\n先找帳房阿成，再聽聽船工與居民的線索。\n\n上方倉棧與下方潮間道可以探索；落水會回檢查點。\n港區各處還藏著 5 張遺落的貨籤，找找看。\n年代與產業取材自史料；角色、貨單事件、潮霧敵人及機關為虛構。\n\n${this.ui("按 E 或 Esc 關閉", "點一下畫面關閉")}。進度會自動儲存在這個瀏覽器。 `);
   }
 
+  /** Pick the desktop or touch wording for a hint. */
+  private ui(keys: string, touch: string) { return this.touch?.enabled ? touch : keys; }
   /** True when a texture actually loaded (a failed load leaves no texture behind). */
   private art(key: string) { return this.textures.exists(key); }
   private floor(left: number, right: number, top: number) {
@@ -320,10 +342,10 @@ export class AnpingScene extends Phaser.Scene {
     this.dialog = this.add.container(0, 0, [bg, t, b]).setScrollFactor(0).setDepth(100);
     this.physics.pause();
   }
-  private closeDialog() { this.dialog?.destroy(true); this.dialog = undefined; this.dialogConfirm = undefined; this.physics.resume(); }
+  private closeDialog() { this.dialog?.destroy(true); this.dialog = undefined; this.dialogConfirm = undefined; this.tapClose = false; this.physics.resume(); }
   /** A clickable button inside the open dialog; F does the same. */
   private dialogButton(text: string, x: number, y: number, action: () => void) {
-    const b = this.add.text(x, y, `[ ${text}（F） ]`, { fontFamily: font, fontSize: "24px", color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 18, y: 12 } }).setInteractive({ useHandCursor: true });
+    const b = this.add.text(x, y, `[ ${text}${this.ui("（F）", "")} ]`, { fontFamily: font, fontSize: "24px", color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 18, y: 12 } }).setInteractive({ useHandCursor: true });
     b.on("pointerdown", action);
     this.dialog?.add(b);
     this.dialogConfirm = action;
@@ -353,7 +375,7 @@ export class AnpingScene extends Phaser.Scene {
     return pick;
   }
   private showLedger(first: boolean) {
-    this.show("貨單片段｜查驗線索", `${first ? "你從偷單鼠嘴裡搶回了貨單！\n\n" : ""}虛構貨單：目的地是東碼頭倉棧。\n東碼頭有四個貨箱，要找出箱記和右邊這個「形狀、顏色都一樣」的那箱。\n開錯箱子會竄出霧化鼠。按 Q 隨時可以再看貨單。\n\n史實背景：洋行、倉棧與海運共同支撐開港後的貿易網絡。`);
+    this.show("貨單片段｜查驗線索", `${first ? "你從偷單鼠嘴裡搶回了貨單！\n\n" : ""}虛構貨單：目的地是東碼頭倉棧。\n東碼頭有四個貨箱，要找出箱記和右邊這個「形狀、顏色都一樣」的那箱。\n開錯箱子會竄出霧化鼠。${this.ui("按 Q", "點「筆記」")}隨時可以再看貨單。\n\n史實背景：洋行、倉棧與海運共同支撐開港後的貿易網絡。`);
     this.dialog?.add(this.drawMark(this.add.graphics(), 810, 150, this.markId(), 1.8));
   }
   private spawnThief() {
@@ -368,10 +390,10 @@ export class AnpingScene extends Phaser.Scene {
     const x = 2100 + i * 60;
     if (!this.has("ledger")) { this.show("待驗貨箱", "缺少貨單，請先到高架倉棧找貨單箱。"); return; }
     if (this.has("cargo")) { this.show("貨物已核對", "往右處理霧潮守衛，再敲響信號鐘。"); return; }
-    if (this.openedCrates.has(i)) { this.notify("這是空箱。按 Q 再對照一次貨單上的箱記"); return; }
+    if (this.openedCrates.has(i)) { this.notify(`這是空箱。${this.ui("按 Q", "點「筆記」")}再對照一次貨單上的箱記`); return; }
     if (CRATE_MARKS[i] === this.markId()) {
       this.award("cargo", 30); this.progress.checkpoint = 2200; this.save();
-      this.show("箱記核對完成", "貨單與貨箱一致！\n東碼頭已設為檢查點。守衛是遊戲虛構，並非歷史人物或族群。\nK 普攻（連按三下第三下是重擊）；J 範圍技能；L 或 Shift 閃避。\n霧潮守衛閃紅「!」會衝撞，喊「跳！」會掀潮浪；半血會召喚幫手，漲潮時更兇。");
+      this.show("箱記核對完成", `貨單與貨箱一致！\n東碼頭已設為檢查點。守衛是遊戲虛構，並非歷史人物或族群。\n${this.ui("K 普攻（連按三下第三下是重擊）；J 範圍技能；L 或 Shift 閃避。", "攻擊（連點三下第三下是重擊）；技能打範圍；閃避躲衝撞。")}\n霧潮守衛閃紅「!」會衝撞，喊「跳！」會掀潮浪；半血會召喚幫手，漲潮時更兇。`);
       return;
     }
     this.openedCrates.add(i);
@@ -426,7 +448,7 @@ export class AnpingScene extends Phaser.Scene {
     if (!this.has("clerk")) return "向帳房阿成詢問貨物";
     if (this.challenge) return this.challengeBossDown ? "計時挑戰：敲響東碼頭信號鐘停錶" : "計時挑戰：一路打到東碼頭，擊退霧潮守衛";
     if (!this.has("ledger")) return this.has("thiefStart") ? "貨單被叼走了！追上偷單鼠，把貨單搶回來" : "走倉棧高架道，找到貨單箱";
-    if (!this.has("cargo")) return "越過斷橋，到東碼頭找出箱記和貨單一樣的貨箱（Q 看貨單）";
+    if (!this.has("cargo")) return `越過斷橋，到東碼頭找出箱記和貨單一樣的貨箱（${this.ui("Q", "筆記")} 看貨單）`;
     if (!this.has("boss")) return "擊退東碼頭的霧潮守衛（虛構）";
     if (!this.has("clear")) return "敲響東碼頭信號鐘，完成交接";
     if (!this.has("huweiCrate")) return "東碼頭還有一箱誤卸的貨，去看看";
@@ -439,7 +461,7 @@ export class AnpingScene extends Phaser.Scene {
       case "clerk": this.award("intro"); this.award(id); this.show("帳房阿成｜貨物去了哪？", "安平開港後，港區的海關、洋行與倉棧連接海外貿易。\n這批貨的記錄留在高架倉棧，請先找貨單，再查東碼頭貨箱。\n\n提示：往右找到木台，逐層跳上倉棧。沿地面無法直接通過缺口。"); break;
       case "boatman": this.award(id); this.show("船工阿水｜看潮行路", "港口運輸也仰賴熟悉水路的勞動者。\n東邊棧橋斷了：你可以取工具修橋，或等退潮走下方通道。\n\n退潮可通行，漲潮時請走棧橋或回到岸上。\n看藍色水面：一循環 36 秒，前 24 秒退潮，最後 4 秒會預警。\n對話期間潮汐暫停，不用急著讀完。"); break;
       case "resident": this.award(id); this.progress.checkpoint = 1100; this.save(); this.show("居民阿秀｜港口不只有商人", "貨物搬運、倉儲與市街生活彼此相連；這些工作讓貿易成為可能。\n\n我把一封家書收在東邊潮間道的藏物處。若順路，請替我找回。\n這封家書與人物都是虛構，用來呈現港區居民的生活視角。\n\n檢查點已設在倉棧下方。"); break;
-      case "supplies": this.award(id, 15); this.hp = 100; this.show("工具匣", "取得修橋工具，並恢復體力。\n可在東側斷橋前按 E 修復棧橋，打開永久捷徑。 "); break;
+      case "supplies": this.award(id, 15); this.hp = 100; this.show("工具匣", `取得修橋工具，並恢復體力。\n可在東側斷橋前${this.ui("按 E", "按「互動」")}修復棧橋，打開永久捷徑。 `); break;
       case "ledger":
         if (!this.has("clerk")) { this.show("貨單箱", "先向西側帳房確認委託，才能查閱貨單。"); break; }
         if (this.has("ledger")) { this.showLedger(false); break; }
@@ -457,7 +479,7 @@ export class AnpingScene extends Phaser.Scene {
       case "huweiCrate": this.award(id); this.show("誤卸書冊箱｜收件地：滬尾", "帳房阿成託人送來口信：\n交接的貨單背面還記著一箱藥品與書冊，收件地寫著「滬尾」，卻被誤卸在東碼頭。\n\n你收下這張貨單（單據 1/6），也接下把箱子送到滬尾的委託。\n東碼頭盡頭有北上的船班。\n\n貨單、書冊箱與這趟託運都是遊戲虛構情節。"); break;
       case "northShip": this.award(id); this.show("下一站：滬尾（1882）", "你帶著藥品書冊箱，登上北上的船。\n\n滬尾關卡製作中，敬請期待。\n安平的任務、藏物與金幣都已保存，可以留下來繼續探索。\n\n船班與航程是遊戲情節。"); break;
     }
-    if (id === "resident" && this.has("letter")) { this.award("returned", 20); this.show("阿秀｜家書回來了", "謝謝你。這座港口有遠洋貿易，也有等人回家的日常。\n\n支線完成，獲得 20 金幣。家書已收錄於 Q 探索筆記。"); }
+    if (id === "resident" && this.has("letter")) { this.award("returned", 20); this.show("阿秀｜家書回來了", `謝謝你。這座港口有遠洋貿易，也有等人回家的日常。\n\n支線完成，獲得 20 金幣。家書已收錄於${this.ui(" Q ", "")}探索筆記。`); }
   }
   private respawn(reason = "手動返回檢查點") {
     this.hero.setPosition(this.spawnX(), 420).setVelocity(0, 0);
@@ -466,17 +488,21 @@ export class AnpingScene extends Phaser.Scene {
     this.foes.clearProjectiles();
     this.heroArt.setPosition(this.hero.x, this.hero.y);
     const place: Record<number, string> = { 150: "西碼頭", 510: "船工木台旁", 1100: "倉棧下方", 1500: "棧橋入口", 2200: "東碼頭" };
-    this.show("已返回檢查點", `${reason}\n\n回到${place[this.spawnX()] ?? "檢查點"}，體力已恢復。\n任務、藏物與金幣都保留，不扣獎勵。\n\n按 E 或 Esc 繼續。`);
+    this.show("已返回檢查點", `${reason}\n\n回到${place[this.spawnX()] ?? "檢查點"}，體力已恢復。\n任務、藏物與金幣都保留，不扣獎勵。\n\n${this.ui("按 E 或 Esc 繼續", "點一下畫面繼續")}。`);
   }
 
   update(time: number, delta: number) {
     if (!this.hero) return;
     if (this.dialog) {
+      // Taps made while a dialog is open (including the one that closes it) don't carry over.
+      this.touch.frame(time);
       if (this.dialogConfirm && Phaser.Input.Keyboard.JustDown(this.keys.F)) { this.dialogConfirm(); return; }
-      if (Phaser.Input.Keyboard.JustDown(this.keys.E)) this.closeDialog();
+      if (Phaser.Input.Keyboard.JustDown(this.keys.E) || this.tapClose) this.closeDialog();
       return;
     }
     if (this.feel.frozen(time)) return;
+    // Read touch only after hit-stop, so a tap during the freeze still lands, like a held key.
+    this.taps = this.touch.frame(time);
     this.tideClock += Math.min(delta, 100);
     this.runMs += Math.min(delta, 100);
     this.tide = this.tideClock % TIDE_PERIOD;
@@ -491,9 +517,9 @@ export class AnpingScene extends Phaser.Scene {
       this.waves.lineBetween(x, this.waterY + Math.sin(time / 350 + x / 35) * 3, x + 25, this.waterY + Math.sin(time / 350 + x / 35 + 1) * 3);
     }
     this.notice.setVisible(time < this.noticeUntil);
-    const input = (this.keys.D.isDown ? 1 : 0) - (this.keys.A.isDown ? 1 : 0);
-    if (Phaser.Input.Keyboard.JustDown(this.keys.M)) this.notify(this.feel.toggleMute() ? "音效已關閉（M 重新開啟）" : "音效已開啟");
-    if ((Phaser.Input.Keyboard.JustDown(this.keys.L) || Phaser.Input.Keyboard.JustDown(this.keys.SHIFT)) && time > this.dodgeReadyAt && time > this.knockedUntil) {
+    const input = (this.keys.D.isDown || this.touch.held("right") ? 1 : 0) - (this.keys.A.isDown || this.touch.held("left") ? 1 : 0);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.M) || this.taps.has("mute")) this.notify(this.feel.toggleMute() ? this.ui("音效已關閉（M 重新開啟）", "音效已關閉（再點「靜音」開啟）") : "音效已開啟");
+    if ((Phaser.Input.Keyboard.JustDown(this.keys.L) || Phaser.Input.Keyboard.JustDown(this.keys.SHIFT) || this.taps.has("dodge")) && time > this.dodgeReadyAt && time > this.knockedUntil) {
       if (input) this.facing = input;
       this.dodgeUntil = time + 260; this.dodgeReadyAt = time + 650;
       this.hurtAt = Math.max(this.hurtAt, time + 380);
@@ -507,8 +533,8 @@ export class AnpingScene extends Phaser.Scene {
       this.hero.setVelocityX(input * WALK_SPEED * (time < this.swingUntil ? 0.35 : 1));
       if (input && time >= this.swingUntil) this.facing = input;
     }
-    if ((Phaser.Input.Keyboard.JustDown(this.keys.W) || Phaser.Input.Keyboard.JustDown(this.keys.SPACE)) && (this.hero.body as Phaser.Physics.Arcade.Body).blocked.down) this.hero.setVelocityY(-530);
-    if (Phaser.Input.Keyboard.JustDown(this.keys.R)) { this.respawn(); return; }
+    if ((Phaser.Input.Keyboard.JustDown(this.keys.W) || Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || this.taps.has("jump")) && (this.hero.body as Phaser.Physics.Arcade.Body).blocked.down) this.hero.setVelocityY(-530);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.R) || this.taps.has("checkpoint")) { this.respawn(); return; }
     if (this.hero.y > 690) { this.respawn("落入深水，船工將你救回岸上。"); return; }
     this.submergedMs = this.hero.y > this.waterY ? this.submergedMs + delta : 0;
     if (this.submergedMs > 0) this.notify("水位已淹過通道！快回岸上或跳上木台");
@@ -528,9 +554,10 @@ export class AnpingScene extends Phaser.Scene {
     // Closest visible spot wins, so neighbouring spots on the east pier don't shadow each other.
     const near = spots.filter(s => this.shown(s) && Math.abs(s.x - this.hero.x) < 65 && Math.abs(s.y - this.hero.y) < 80)
       .sort((a, b) => Math.abs(a.x - this.hero.x) - Math.abs(b.x - this.hero.x))[0];
-    this.prompt.setText(near ? `E · ${near.label}` : "探索高架倉棧與潮間通道");
-    if (near && Phaser.Input.Keyboard.JustDown(this.keys.E)) this.interact(near.id);
-    if (Phaser.Input.Keyboard.JustDown(this.keys.Q)) this.showNotes();
+    this.prompt.setText(near ? `${this.ui("E", "互動")} · ${near.label}` : "探索高架倉棧與潮間通道");
+    this.touch.setInteractReady(!!near);
+    if (near && (Phaser.Input.Keyboard.JustDown(this.keys.E) || this.taps.has("interact"))) this.interact(near.id);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.Q) || this.taps.has("notes")) this.showNotes();
     if (this.fight(time, delta, !low)) return;
     const tagCount = TAGS.filter((_, i) => this.has(`tag${i}`)).length;
     const clock = this.challenge ? `   ⏱ ${(this.runMs / 1000).toFixed(1)} 秒` : "";
@@ -540,8 +567,8 @@ export class AnpingScene extends Phaser.Scene {
 
   /** Attacks, the skill, enemy moves and the damage the hero takes. */
   private fight(time: number, delta: number, highTide: boolean): boolean {
-    const skill = Phaser.Input.Keyboard.JustDown(this.keys.J);
-    const attack = Phaser.Input.Keyboard.JustDown(this.keys.K);
+    const skill = Phaser.Input.Keyboard.JustDown(this.keys.J) || this.taps.has("skill");
+    const attack = Phaser.Input.Keyboard.JustDown(this.keys.K) || this.taps.has("attack");
     if ((attack || skill) && time > this.attackAt && time >= this.dodgeUntil) {
       // K three times in a row: the third swing is a heavy hit.
       this.comboStep = !skill && time - this.comboAt < 650 ? (this.comboStep + 1) % 3 : 0;
@@ -573,7 +600,7 @@ export class AnpingScene extends Phaser.Scene {
     if (time - this.chainAt > 1500) this.comboText.setAlpha(Math.max(0, this.comboText.alpha - delta / 300));
     if (!this.combatTipShown && this.foes.alive().some(e => Math.abs(e.body.x - this.hero.x) < 260 && Math.abs(e.floorY - 20 - this.hero.y) < 60)) {
       this.combatTipShown = true;
-      this.notify("敵人閃紅、頭上出現「!」就要撲過來了：按 L 閃避，K 連按三下打出重擊");
+      this.notify(this.ui("敵人閃紅、頭上出現「!」就要撲過來了：按 L 閃避，K 連按三下打出重擊", "敵人閃紅、頭上出現「!」就要撲過來了：按閃避，攻擊連點三下打出重擊"));
     }
     for (const hit of this.foes.update(time, delta, { x: this.hero.x, y: this.hero.y }, { highTide })) {
       if (time <= this.hurtAt) continue;

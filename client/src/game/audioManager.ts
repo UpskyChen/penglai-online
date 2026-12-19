@@ -136,6 +136,24 @@ export class GameAudioManager {
     }
   }
 
+  /**
+   * Create and resume the AudioContext from inside a touch, then play one silent sample.
+   * Mobile Safari keeps Web Audio muted unless this happens during a user gesture.
+   */
+  unlock() {
+    if (this.context?.state === "running") {
+      return;
+    }
+    const context = this.getContext();
+    if (!context) {
+      return;
+    }
+    const source = context.createBufferSource();
+    source.buffer = context.createBuffer(1, 1, 22050);
+    source.connect(context.destination);
+    source.start(0);
+  }
+
   private getContext() {
     if (typeof AudioContext === "undefined") {
       return undefined;

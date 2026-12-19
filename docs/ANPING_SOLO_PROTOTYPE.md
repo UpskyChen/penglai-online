@@ -74,6 +74,27 @@ A/D 移動，W 或空白跳躍，E 互動，K 普攻，J 範圍技能，Q 探索
 | 工具匣／修橋點／信號鐘／潮間藏物 | `p8/interactables/tea_seal`／`p8/props/timber_stack`／`p8/interactables/breakwater_lantern`／`p9/items/quest_seal` | **代用**，缺專屬圖 |
 | 北上船班 | 無 | 維持色塊 |
 
+## 手機與平板（2026-12-18，觸控按鍵）
+
+`client/src/game/touchControls.ts` 在 960×540 畫面上畫觸控按鍵（捲動係數 0、depth 90，對話框在其上）。
+
+| 位置 | 按鍵 | 對應鍵盤 |
+| --- | --- | --- |
+| 左下 | ◀ ▶（按住）、跳 | A/D、W/空白 |
+| 右下 | 攻擊（連點三下重擊）、技能、閃避、互動 | K、J、L/Shift、E |
+| 右側小鈕 | 筆記、靜音、回點（長按 0.5 秒）、全螢 | Q、M、R、— |
+
+- **何時出現**：`(pointer: coarse)` 的手機／平板一開就顯示；觸控筆電要真的摸到螢幕才出現；電腦網址加 `?touch=1` 可強制顯示測試。電腦鍵盤玩法不變。
+- **多指**：開到 4 個觸控點；方向是每格輪詢所有按著的手指（拇指從 ◀ 滑到 ▶ 也算），單次動作由 pointerdown 排隊，兩格之間的快速點擊不會漏；頓幀期間的點擊保留到頓幀結束。
+- **對話框**：觸控模式下點對話框外或框內文字就關閉（等於 E）；框內按鈕照常。開著對話時的點擊不會帶到關掉後。
+- **直式螢幕**：`body.solo-touch` + `(orientation: portrait) and (pointer: coarse)` 時蓋上「請轉成橫向」並暫停場景，轉回自動繼續。
+- **全螢幕**：瀏覽器支援才顯示（iPhone Safari 不支援，不顯示）；Android Chrome 進全螢幕後會試著鎖橫向。
+- **音效**：第一次 `touchend` 呼叫 `GameAudioManager.unlock()`，iOS 才會出聲。
+- **文案**：觸控模式隱藏底部鍵盤說明，互動提示放大成 22px；對話與提示裡的「按 E／Q／K」改成按鈕名稱。
+- **不動**：多人版、server、shared、存檔格式（localStorage 鍵不變）。`viewport` 沒有加 `viewport-fit=cover`，讓瀏覽器自己避開瀏海。
+
+手機手動驗收：橫向時按鍵出現；按住 ▶ 同時點「跳」；連點攻擊三下出重擊；走到阿成按「互動」，點一下關閉對話；長按「回點」才回檢查點；全螢幕；轉直式出現提示並暫停、轉回繼續；第一次點擊後有聲音；電腦版不出現按鍵、鍵盤照舊。
+
 ## Pages
 
 既有 GitHub Actions 手動部署流程已移除必填後端網址的檢查。repo Settings → Pages → Source 選 GitHub Actions，再手動執行 Deploy client to GitHub Pages。推送程式不會自動部署，需另外手動執行 workflow。
