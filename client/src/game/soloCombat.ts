@@ -148,7 +148,7 @@ export class SoloCombatFeel {
   toggleMute() { this.audio.setMuted(!this.audio.isMuted()); return this.audio.isMuted(); }
 }
 
-export type SoloEnemyKind = "rat" | "slime" | "puppet" | "guardian" | "thief";
+export type SoloEnemyKind = "rat" | "slime" | "puppet" | "guardian" | "thief" | "wisp" | "crab";
 type EnemyState = "patrol" | "chase" | "windup" | "lunge" | "recover" | "dead";
 type EnemyBody = Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle;
 type BossMove = "dash" | "wave";
@@ -192,7 +192,30 @@ export interface SoloEnemy {
   alert: Phaser.GameObjects.Text;
   onDefeat?: () => void;
   onSummon?: () => void;
+  /** Resting tint (a recoloured boss); flashes still override it. */
+  tint?: number;
+  summonNotice?: string;
+  /** Guardian only: lit zones that stun it, and when it can be stunned again. */
+  lights?: () => LightZone[];
+  stunUntil: number;
+  stunReadyAt: number;
+  /** Wisp only: where it drifts when idle, its height limits, and the lamp it wants to blow out. */
+  homeX: number;
+  homeY: number;
+  minY: number;
+  maxY: number;
+  lure?: () => { x: number; y: number } | undefined;
+  onLure?: () => void;
+  lureMs: number;
+  lureWarned: boolean;
+  /** Crab only: burrows (harmless and unhittable) at high tide. */
+  lowTideOnly: boolean;
+  hidden: boolean;
+  turnAt: number;
 }
+
+/** A strip of lamplight on the floor. */
+export interface LightZone { minX: number; maxX: number }
 
 export interface SoloEnemyOptions {
   kind: SoloEnemyKind;
@@ -209,6 +232,19 @@ export interface SoloEnemyOptions {
   /** Thief only: runs along these floor points (x, floor top) when the hero comes near, then fights in `arena`. */
   route?: { x: number; y: number }[];
   arena?: { minX: number; maxX: number };
+  /** Resting tint, e.g. to recolour a reused boss sprite. */
+  tint?: number;
+  /** Guardian only: the notice shown when it calls for help (default: summons rats). */
+  summonNotice?: string;
+  /** Guardian only: standing in a lit zone stuns it for 3 s and it takes double damage. */
+  lights?: () => LightZone[];
+  /** Wisp only: flies between minY and maxY (floor-top units) and drifts to `lure()`; after 2.5 s there it calls `onLure`. */
+  minY?: number;
+  maxY?: number;
+  lure?: () => { x: number; y: number } | undefined;
+  onLure?: () => void;
+  /** Crab only: hides in the sand at high tide. */
+  lowTideOnly?: boolean;
 }
 
 export interface HeroState { x: number; y: number }
@@ -227,8 +263,13 @@ const tuning: Record<SoloEnemyKind, Tuning> = {
   slime: { patrol: 90, chase: 150, sight: 260, reach: 0, windup: 0, lunge: 0, lungeMs: 0, recover: 0, contact: 10, lungeDamage: 10, halfWidth: 26, color: 0xa8d8d5 },
   puppet: { patrol: 35, chase: 70, sight: 340, reach: 130, windup: 520, lunge: 0, lungeMs: 0, recover: 500, contact: 8, lungeDamage: 8, halfWidth: 22, color: 0xd8c3a0 },
   thief: { patrol: 0, chase: 150, sight: 230, reach: 80, windup: 420, lunge: 380, lungeMs: 230, recover: 650, contact: 8, lungeDamage: 12, halfWidth: 30, color: 0xffd27a },
-  guardian: { patrol: 45, chase: 60, sight: 330, reach: 150, windup: 650, lunge: 480, lungeMs: 450, recover: 700, contact: 18, lungeDamage: 22, halfWidth: 50, color: 0xc6e5ff }
+  guardian: { patrol: 45, chase: 60, sight: 330, reach: 150, windup: 650, lunge: 480, lungeMs: 450, recover: 700, contact: 18, lungeDamage: 22, halfWidth: 50, color: 0xc6e5ff },
+  wisp: { patrol: 50, chase: 95, sight: 240, reach: 0, windup: 0, lunge: 0, lungeMs: 0, recover: 350, contact: 10, lungeDamage: 10, halfWidth: 22, color: 0xffe9a0 },
+  crab: { patrol: 40, chase: 75, sight: 220, reach: 75, windup: 600, lunge: 330, lungeMs: 220, recover: 800, contact: 12, lungeDamage: 16, halfWidth: 32, color: 0xf0a878 }
 };
+const STUN_MS = 3000;
+const STUN_COOLDOWN_MS = 5000;
+const LURE_MS = 2500;
 
 interface Shot { body: Phaser.GameObjects.Arc; vx: number; until: number; damage: number }
 interface Wave { body: Phaser.GameObjects.Rectangle; vx: number; until: number; damage: number; floorY: number }
@@ -240,7 +281,9 @@ interface Wave { body: Phaser.GameObjects.Rectangle; vx: number; until: number; 
  * - 木偶 (puppet): keeps its distance and throws mist balls; a swing cuts them.
  * - 偷單鼠 (thief): runs off along a fixed path when the hero comes near, then fights like a rat.
  * - 守衛 (guardian): telegraphed dash ("!") and ground wave ("跳！"); at half health it calls
- *   for help, and at high tide it gets faster and hits harder.
+ *   for help, and at high tide it gets faster and hits harder. With `lights`, lamplight stuns it.
+ * - 鬼火 (wisp): floats free of floors, chases a nearby hero, otherwise drifts to a lit lamp to blow it out.
+ * - 寄居蟹 (crab): its shell blocks hits from the front; hit it from behind or while it raises its claw.
  */
 export class SoloEnemies {
   readonly list: SoloEnemy[] = [];
@@ -261,6 +304,10 @@ export class SoloEnemies {
       dir: -1, vx: 0, state: "patrol", stateUntil: 0, hitAt: 0,
       hopY: 0, hopStart: 0, hopEnd: 0, nextActionAt: 0, phase: 1, enraged: false, engaged: false,
       onDefeat: o.onDefeat, onSummon: o.onSummon, route: o.route, routeIndex: 0, arena: o.arena,
+      tint: o.tint, summonNotice: o.summonNotice, lights: o.lights, stunUntil: 0, stunReadyAt: 0,
+      homeX: body.x, homeY: o.floorY, minY: o.minY ?? o.floorY, maxY: o.maxY ?? o.floorY,
+      lure: o.lure, onLure: o.onLure, lureMs: 0, lureWarned: false,
+      lowTideOnly: !!o.lowTideOnly, hidden: false, turnAt: 0,
       bar: this.scene.add.graphics().setDepth(12),
       label: this.scene.add.text(body.x, 0, o.name, { fontFamily: this.font, fontSize: "14px", color: "#ffdbd7", backgroundColor: "#16332e" }).setOrigin(0.5).setDepth(12),
       alert: this.scene.add.text(body.x, 0, "!", { fontFamily: this.font, fontSize: "30px", color: "#ff6a5f", stroke: "#102a2e", strokeThickness: 5 }).setOrigin(0.5).setDepth(13).setVisible(false)
@@ -280,6 +327,8 @@ export class SoloEnemies {
       const t = tuning[e.kind];
       const sameLevel = hero.y > e.floorY - 95 && hero.y < e.floorY + 30;
       const move = e.kind === "slime" ? this.slime(e, time, hero, sameLevel)
+        : e.kind === "wisp" ? this.wisp(e, time, dt, hero)
+        : e.kind === "crab" ? this.crab(e, time, hero, sameLevel, world.highTide)
         : e.kind === "puppet" ? this.puppet(e, time, hero, sameLevel)
           : e.kind === "guardian" ? this.guardian(e, time, hero, sameLevel, world.highTide)
             : e.kind === "thief" && this.fleeing(e) ? this.flee(e, time, hero)
@@ -292,7 +341,7 @@ export class SoloEnemies {
       if (x >= e.maxX) { x = e.maxX; if (e.state === "patrol") e.dir = -1; }
       e.body.setPosition(x, e.floorY + e.hopY);
       this.decorate(e, time);
-      if (Math.abs(hero.x - x) < t.halfWidth && Math.abs(e.floorY + e.hopY - 20 - hero.y) < 45) {
+      if (!e.hidden && Math.abs(hero.x - x) < t.halfWidth && Math.abs(e.floorY + e.hopY - 20 - hero.y) < 45) {
         const extra = e.enraged ? 6 : 0;
         hits.push({ damage: (e.state === "lunge" ? t.lungeDamage : t.contact) + extra, fromX: x });
       }
@@ -407,20 +456,29 @@ export class SoloEnemies {
     const dx = hero.x - e.body.x;
     const adx = Math.abs(dx);
     const engaged = sameLevel && hero.x > e.minX - 140 && hero.x < e.maxX + 140;
-    if (engaged && !e.engaged) this.onNotice?.("霧潮守衛：閃紅「!」會衝撞，按 L 閃避；喊「跳！」會掀潮浪，跳過去");
+    if (engaged && !e.engaged) this.onNotice?.(`${e.name}：閃紅「!」會衝撞，按 L 閃避；喊「跳！」會掀潮浪，跳過去`);
     e.engaged = e.engaged || engaged;
     if (engaged && e.enraged !== highTide) {
-      this.onNotice?.(highTide ? "漲潮了！霧潮守衛變得更快、更兇" : "退潮了，霧潮守衛的力量減弱");
+      this.onNotice?.(highTide ? `漲潮了！${e.name}變得更快、更兇` : `退潮了，${e.name}的力量減弱`);
     }
     e.enraged = highTide;
     if (e.phase === 1 && e.hp <= e.maxHp / 2) {
       e.phase = 2;
-      this.onNotice?.("霧潮守衛召來了霧化鼠！");
+      this.onNotice?.(e.summonNotice ?? `${e.name}召來了霧化鼠！`);
       this.feel.hurtSound();
       this.scene.cameras.main.shake(260, 0.01);
       e.onSummon?.();
     }
     const pace = (e.phase === 2 ? 0.7 : 1) * (e.enraged ? 0.75 : 1);
+    if (time < e.stunUntil) return 0;
+    if (e.lights && time >= e.stunReadyAt && e.lights().some(z => e.body.x >= z.minX && e.body.x <= z.maxX)) {
+      // Lured into lamplight: dazed, open to hits (double damage in strike), and immune to light for a while after.
+      e.stunUntil = time + STUN_MS; e.stunReadyAt = e.stunUntil + STUN_COOLDOWN_MS;
+      e.state = "recover"; e.stateUntil = e.stunUntil; e.pending = undefined;
+      this.onNotice?.(`${e.name}被燈光照得睜不開眼！趁現在猛攻（傷害加倍）`);
+      this.feel.floatText(e.body.x, e.body.getTopCenter().y!, "暈眩！", "#ffe08a", 28);
+      return 0;
+    }
     if (e.state === "windup") {
       if (time < e.stateUntil) return 0;
       if (e.pending === "wave") {
@@ -452,6 +510,68 @@ export class SoloEnemies {
       return 0;
     }
     return adx > t.reach ? e.dir * t.chase * (e.enraged ? 1.3 : 1) : 0;
+  }
+
+  /** Floats on its own: chases a hero in sight, otherwise heads for a lit lamp, otherwise drifts round home. */
+  private wisp(e: SoloEnemy, time: number, dt: number, hero: HeroState) {
+    const t = tuning.wisp;
+    e.hopY = Math.sin(time / 320 + e.homeX) * 6;
+    if (e.state === "recover") { if (time >= e.stateUntil) e.state = "patrol"; return 0; }
+    // floorY is the wisp's foot line, 20 px below the height it is compared with the hero at.
+    const sees = Math.hypot(hero.x - e.body.x, hero.y + 20 - e.floorY) < t.sight && this.inRange(e, hero.x, 40)
+      && hero.y + 20 > e.minY - 60 && hero.y + 20 < e.maxY + 60;
+    const lamp = sees ? undefined : e.lure?.();
+    const tx = sees ? hero.x : lamp ? lamp.x : e.homeX + Math.sin(time / 1500 + e.homeY) * 60;
+    const ty = sees ? hero.y + 20 : lamp ? lamp.y : e.homeY;
+    const speed = sees ? t.chase : lamp ? t.patrol * 1.6 : t.patrol;
+    e.state = sees ? "chase" : "patrol";
+    e.floorY = Phaser.Math.Clamp(e.floorY + Phaser.Math.Clamp(ty - e.floorY, -speed * dt, speed * dt), e.minY, e.maxY);
+    const dx = tx - e.body.x;
+    if (Math.abs(dx) > 3) e.dir = dx >= 0 ? 1 : -1;
+    if (lamp && Math.abs(dx) < 26 && Math.abs(ty - e.floorY) < 26) {
+      if (!e.lureWarned) { e.lureWarned = true; this.onNotice?.(`${e.name}飄到航標燈旁，想把燈吹熄！快打倒牠`); }
+      e.lureMs += dt * 1000;
+      if (e.lureMs >= LURE_MS) { e.lureMs = 0; e.lureWarned = false; e.onLure?.(); }
+      return 0;
+    }
+    e.lureMs = 0; e.lureWarned = false;
+    return Math.abs(dx) < 4 ? 0 : e.dir * speed;
+  }
+
+  /** Like the rat, but slow to turn round, and buried at high tide when `lowTideOnly`. */
+  private crab(e: SoloEnemy, time: number, hero: HeroState, sameLevel: boolean, highTide: boolean) {
+    const t = tuning.crab;
+    const buried = e.lowTideOnly && highTide;
+    if (buried !== e.hidden) {
+      e.hidden = buried;
+      e.state = "patrol"; e.vx = 0;
+      e.body.setAlpha(buried ? 0.2 : 1);
+    }
+    if (buried) return 0;
+    const dx = hero.x - e.body.x;
+    const adx = Math.abs(dx);
+    const want: 1 | -1 = dx >= 0 ? 1 : -1;
+    if (e.state === "patrol") {
+      if (sameLevel && adx < t.sight && this.inRange(e, hero.x, 60)) { e.state = "chase"; e.turnAt = time + 500; }
+      return e.dir * t.patrol;
+    }
+    if (e.state === "chase") {
+      // Turning round takes a moment, which is the opening to hit its back.
+      if (want !== e.dir && time >= e.turnAt) { e.dir = want; e.turnAt = time + 700; }
+      if (!sameLevel || adx > t.sight + 80 || !this.inRange(e, hero.x, 120)) { e.state = "patrol"; return 0; }
+      if (adx < t.reach && want === e.dir) { e.state = "windup"; e.stateUntil = time + t.windup; return 0; }
+      return want === e.dir ? e.dir * t.chase : 0;
+    }
+    if (e.state === "windup") {
+      if (time >= e.stateUntil) { e.state = "lunge"; e.stateUntil = time + t.lungeMs; }
+      return 0;
+    }
+    if (e.state === "lunge") {
+      if (time >= e.stateUntil) { e.state = "recover"; e.stateUntil = time + t.recover; }
+      return e.dir * t.lunge;
+    }
+    if (time >= e.stateUntil) { e.state = sameLevel && adx < t.sight ? "chase" : "patrol"; e.turnAt = time + 300; }
+    return 0;
   }
 
   private fireShot(e: SoloEnemy, time: number) {
@@ -498,19 +618,28 @@ export class SoloEnemies {
     let hits = 0;
     let kills = 0;
     for (const e of this.list) {
-      if (e.state === "dead") continue;
+      if (e.state === "dead" || e.hidden) continue;
       const dx = e.body.x - hx;
       if (Math.abs(e.floorY + e.hopY - 20 - hy) > 70 || dx * facing < -15 || Math.abs(dx) > o.range) continue;
+      // A crab facing the hero and not mid-attack takes the blow on its shell.
+      if (e.kind === "crab" && (e.state === "patrol" || e.state === "chase") && Math.sign(hx - e.body.x) === e.dir) {
+        e.vx = facing * o.knock * 0.3;
+        this.feel.impact(e.body.x - e.dir * 14, e.body.getCenter().y!, false);
+        this.feel.floatText(e.body.x, e.body.y - 20, "殼擋住了！", "#cfe3ea", 20);
+        continue;
+      }
+      const stunned = time < e.stunUntil;
+      const damage = stunned ? o.damage * 2 : o.damage;
       hits++;
-      e.hp -= o.damage;
+      e.hp -= damage;
       e.hitAt = time + 90;
-      const armoured = e.kind === "guardian" && (e.state === "windup" || e.state === "lunge");
+      const armoured = e.kind === "guardian" && !stunned && (e.state === "windup" || e.state === "lunge");
       // A fleeing thief is never knocked off its path.
       e.vx = this.fleeing(e) ? 0 : facing * o.knock * (armoured ? 0.25 : e.kind === "guardian" ? 0.6 : 1);
-      if (!armoured) { e.state = "recover"; e.stateUntil = time + (o.heavy ? 420 : 240); e.hopEnd = 0; e.hopY = 0; }
+      if (!armoured) { e.state = "recover"; e.stateUntil = Math.max(stunned ? e.stunUntil : 0, time + (o.heavy ? 420 : 240)); e.hopEnd = 0; if (e.kind !== "wisp") e.hopY = 0; }
       const midY = e.body.getCenter().y!;
-      this.feel.impact(e.body.x, midY, o.heavy);
-      this.feel.floatText(e.body.x, e.body.y - 20, `−${o.damage}`, o.heavy ? "#ffd36d" : "#ffe39b", o.heavy ? 30 : 25);
+      this.feel.impact(e.body.x, midY, o.heavy || stunned);
+      this.feel.floatText(e.body.x, e.body.y - 20, `−${damage}`, o.heavy || stunned ? "#ffd36d" : "#ffe39b", o.heavy || stunned ? 30 : 25);
       if (e.hp <= 0) { kills++; this.defeat(e); }
     }
     this.shots = this.shots.filter(s => {
@@ -550,18 +679,22 @@ export class SoloEnemies {
     const body = e.body;
     const warn = e.state === "windup";
     const waveWarn = warn && e.kind === "guardian" && e.pending === "wave";
+    const stunned = time < e.stunUntil;
     if (body instanceof Phaser.GameObjects.Sprite) {
       body.setFlipX((e.dir > 0) === e.facesLeft);
       if (time < e.hitAt) body.setTintFill(0xffffff);
       else if (warn) body.setTint(Math.floor(time / 90) % 2 ? (waveWarn ? 0x4ad8ff : 0xff4a4a) : (waveWarn ? 0xc8f4ff : 0xffb0a0));
+      else if (stunned) body.setTint(Math.floor(time / 160) % 2 ? 0xffe08a : 0xfff4c8);
       else if (e.enraged) body.setTint(0x9fc4ff);
+      else if (e.tint !== undefined) body.setTint(e.tint);
       else body.clearTint();
     } else {
       body.setAlpha(time < e.hitAt ? 0.4 : warn && Math.floor(time / 90) % 2 ? 0.55 : 1);
     }
     const top = body.getTopCenter().y!;
-    e.alert.setText(waveWarn ? "跳！" : "!").setColor(waveWarn ? "#8defff" : "#ff6a5f").setVisible(warn).setPosition(body.x, top - 48);
-    e.label.setPosition(body.x, top - 28);
+    e.alert.setText(stunned ? "暈" : waveWarn ? "跳！" : "!").setColor(stunned ? "#ffe08a" : waveWarn ? "#8defff" : "#ff6a5f").setVisible(warn || stunned).setPosition(body.x, top - 48);
+    e.label.setPosition(body.x, top - 28).setVisible(!e.hidden);
+    if (e.hidden) { e.bar.clear(); return; }
     e.bar.clear().fillStyle(0x172e31).fillRect(body.x - 27, top - 15, 54, 7);
     e.bar.fillStyle(e.phase === 2 ? 0xff6a5f : 0xf28c85).fillRect(body.x - 26, top - 14, 52 * Math.max(0, e.hp) / e.maxHp, 5);
   }

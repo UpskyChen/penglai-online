@@ -267,7 +267,7 @@ export class AnpingScene extends SoloLevelScene {
     if (!this.has("clear")) return "敲響東碼頭信號鐘，完成交接";
     if (!this.has("huweiCrate")) return "東碼頭還有一箱誤卸的貨，去看看";
     if (!this.has("northShip")) return "帶著書冊箱，到東碼頭盡頭搭北上船班";
-    return "安平篇完成！滬尾關製作中，可繼續探索藏物或回訪居民";
+    return "安平篇完成！可再搭北上船班前往滬尾，或繼續探索藏物、回訪居民";
   }
   protected interact(id: string) {
     if (id.startsWith("crate")) { this.checkCrate(Number(id.slice(5))); return; }
@@ -291,7 +291,11 @@ export class AnpingScene extends SoloLevelScene {
         if (!this.has("cargo") || !this.has("boss")) { this.show("交接尚未完成", "先依貨單查驗東碼頭貨箱，並擊退旁邊的霧潮守衛。"); break; }
         this.award("clear", 50); this.show("安平交接完成", `你找回貨單、查驗貨箱，讓港區恢復運作。\n\n${this.grade("story").text}\n遺落的貨籤 ${TAGS.filter((_, i) => this.has(`tag${i}`)).length}/5。再按一次信號鐘可以挑戰計時模式。\n\n回顧：安平如何連接海外？海關、洋行、倉棧與航運形成網絡。\n還有哪些人在支撐港口？船工、搬運者、帳房與居民。\n\n探索 ${["boatman", "resident", "supplies", "bridge", "letter", "returned"].filter(x => this.has(x)).length}/6；金幣 ${this.progress.gold}。\n\n東碼頭盡頭，好像還有一箱沒人認領的貨。`); break;
       case "huweiCrate": this.award(id); this.show("誤卸書冊箱｜收件地：滬尾", "帳房阿成託人送來口信：\n交接的貨單背面還記著一箱藥品與書冊，收件地寫著「滬尾」，卻被誤卸在東碼頭。\n\n你收下這張貨單（單據 1/6），也接下把箱子送到滬尾的委託。\n東碼頭盡頭有北上的船班。\n\n貨單、書冊箱與這趟託運都是遊戲虛構情節。"); break;
-      case "northShip": this.award(id); this.show("下一站：滬尾（1882）", "你帶著藥品書冊箱，登上北上的船。\n\n滬尾關卡製作中，敬請期待。\n安平的任務、藏物與金幣都已保存，可以留下來繼續探索。\n\n船班與航程是遊戲情節。"); break;
+      case "northShip":
+        this.award(id);
+        this.show("下一站：滬尾（1882）", `你帶著藥品書冊箱，準備登上北上的船。\n\n安平的任務、藏物與金幣都已保存，之後可以搭船回來繼續探索。\n滬尾有自己的存檔，從滬尾的渡船頭找船工阿水就能回安平。\n\n船班與航程是遊戲情節。`);
+        this.dialogButton("開船前往滬尾", 330, 372, () => { this.feel.clear(); this.scene.start("HuweiSolo"); });
+        break;
     }
     if (id === "resident" && this.has("letter")) { this.award("returned", 20); this.show("阿秀｜家書回來了", `謝謝你。這座港口有遠洋貿易，也有等人回家的日常。\n\n支線完成，獲得 20 金幣。家書已收錄於${this.ui(" Q ", "")}探索筆記。`); }
   }
