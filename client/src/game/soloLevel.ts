@@ -33,6 +33,10 @@ export interface SoloLevelConfig {
   startCheckpoint: number;
   /** Every checkpoint x a save may hold, with the name shown after a respawn. */
   checkpoints: Record<number, string>;
+  /** Where the hero drops in at each checkpoint (default 420). For maps that climb. */
+  checkpointY?: Record<number, number>;
+  /** Checkpoints in route order, for maps whose route doubles back (default: left to right by x). */
+  checkpointOrder?: number[];
   /** Spritesheets [key, path under assets/, frameWidth, frameHeight]; each gets a `${key}-idle` loop. */
   sheets: [string, string, number, number][];
   images: [string, string][];
@@ -125,6 +129,17 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected abstract checkpointAt(grounded: boolean): number;
   /** Extra per-frame warnings about the tide (for example near a low-tide path). */
   protected tideWarning(_warning: boolean): void {}
+  /** Walk speed and jump height multipliers, e.g. while carrying something heavy. */
+  protected moveScale() { return 1; }
+  protected jumpScale() { return 1; }
+  /** False blocks the attack and the skill; `onBlockedAttack` runs instead. */
+  protected canAttack() { return true; }
+  protected onBlockedAttack(): void {}
+  protected onDodge(): void {}
+  /** Runs when an enemy hit lands, before the knockback. */
+  protected onHurt(): void {}
+  /** E (or the touch button) pressed with no spot nearby. */
+  protected interactIdle(): void {}
 
   /** Runs before every create(), including a restart for the timed challenge, so nothing carries over. */
   init(data?: { challenge?: boolean }) {
@@ -161,7 +176,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
       if (this.art(key) && !this.anims.exists(`${key}-idle`)) this.anims.create({ key: `${key}-idle`, frames: this.anims.generateFrameNumbers(key, { start: 0, end: 3 }), frameRate: 5, repeat: -1 });
     }
     this.buildWorld();
-    this.hero = this.physics.add.sprite(this.spawnX(), 420, "solo-player").setDisplaySize(56, 56).setDepth(8);
+    this.hero = this.physics.add.sprite(this.spawnX(), this.spawnY(), "solo-player").setDisplaySize(56, 56).setDepth(8);
     this.hero.setSize(25, 44).setOffset(27, 25).setCollideWorldBounds(true).setVisible(false);
     this.heroArt = this.add.sprite(this.hero.x, this.hero.y, "solo-player").setScale(0.7).setDepth(8);
     playHeroPose(this.heroArt, "idle", "solo-player");
@@ -292,6 +307,9 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     return { rank, text: `評等 ${rank}（用時 ${clock}・受傷 ${this.hitsTaken} 次）　最佳 ${this.bestRank(prefix)}` };
   }
   protected spawnX() { return this.challenge ? this.runCheckpoint : this.progress.checkpoint; }
+  protected spawnY() { return this.level.checkpointY?.[this.spawnX()] ?? 420; }
+  /** A checkpoint's place along the route; later ones replace earlier ones. */
+  private routeRank(x: number) { const order = this.level.checkpointOrder; return order ? order.indexOf(x) : x; }
   private pickTags() {
     const tags = this.level.tags;
     for (const [i, g] of this.tagArt) {
@@ -309,7 +327,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected tagPickedText(n: number, total: number) { return `撿到遺落的貨籤 ${n}/${total}（+5 金幣）`; }
   protected tagsDoneText() { return "遺落的貨籤全部找齊！額外獲得 30 金幣"; }
   protected respawn(reason = "手動返回檢查點") {
-    this.hero.setPosition(this.spawnX(), 420).setVelocity(0, 0);
+    this.hero.setPosition(this.spawnX(), this.spawnY()).setVelocity(0, 0);
     this.hp = 100; this.hurtAt = this.time.now + 2500; this.submergedMs = 0;
     this.knockedUntil = 0; this.dodgeUntil = 0; this.swingUntil = 0;
     this.foes.clearProjectiles();
@@ -353,16 +371,17 @@ export abstract class SoloLevelScene extends Phaser.Scene {
       this.dodgeUntil = time + 260; this.dodgeReadyAt = time + 650;
       this.hurtAt = Math.max(this.hurtAt, time + 380);
       this.feel.dodgeSound();
+      this.onDodge();
     }
     if (time < this.dodgeUntil) {
       this.hero.setVelocityX(this.facing * 480);
       if (time > this.ghostAt) { this.feel.afterimage(this.heroArt); this.ghostAt = time + 45; }
     } else if (time >= this.knockedUntil) {
       // Swinging slows you down so each hit feels planted.
-      this.hero.setVelocityX(input * WALK_SPEED * (time < this.swingUntil ? 0.35 : 1));
+      this.hero.setVelocityX(input * WALK_SPEED * this.moveScale() * (time < this.swingUntil ? 0.35 : 1));
       if (input && time >= this.swingUntil) this.facing = input;
     }
-    if ((Phaser.Input.Keyboard.JustDown(this.keys.W) || Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || this.taps.has("jump")) && (this.hero.body as Phaser.Physics.Arcade.Body).blocked.down) this.hero.setVelocityY(-530);
+    if ((Phaser.Input.Keyboard.JustDown(this.keys.W) || Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || this.taps.has("jump")) && (this.hero.body as Phaser.Physics.Arcade.Body).blocked.down) this.hero.setVelocityY(-530 * this.jumpScale());
     if (Phaser.Input.Keyboard.JustDown(this.keys.R) || this.taps.has("checkpoint")) { this.respawn(); return; }
     if (this.hero.y > L.height - 30) { this.respawn("落入深水，船工將你救回岸上。"); return; }
     this.submergedMs = this.hero.y > this.waterY ? this.submergedMs + delta : 0;
@@ -370,7 +389,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     if (this.submergedMs > 1600) { this.respawn("在漲潮通道停留太久，船工將你救回岸上。"); return; }
     this.tideWarning(warning);
     const checkpoint = this.checkpointAt((this.hero.body as Phaser.Physics.Arcade.Body).blocked.down);
-    if (checkpoint && checkpoint > this.spawnX()) {
+    if (checkpoint && this.routeRank(checkpoint) > this.routeRank(this.spawnX())) {
       if (this.challenge) this.runCheckpoint = checkpoint; else { this.progress.checkpoint = checkpoint; this.save(); }
       this.notify("檢查點已更新，失足後會從附近重新出發");
     }
@@ -380,7 +399,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
       .sort((a, b) => Math.abs(a.x - this.hero.x) - Math.abs(b.x - this.hero.x))[0];
     this.prompt.setText(near ? `${this.ui("E", "互動")} · ${near.label}` : L.idlePrompt);
     this.touch.setInteractReady(!!near);
-    if (near && (Phaser.Input.Keyboard.JustDown(this.keys.E) || this.taps.has("interact"))) this.interact(near.id);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.E) || this.taps.has("interact")) { if (near) this.interact(near.id); else this.interactIdle(); }
     if (Phaser.Input.Keyboard.JustDown(this.keys.Q) || this.taps.has("notes")) this.showNotes();
     if (this.fight(time, delta, !low)) return;
     this.hud.setText(this.hudText(low, warning));
@@ -394,7 +413,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   private fight(time: number, delta: number, highTide: boolean): boolean {
     const skill = Phaser.Input.Keyboard.JustDown(this.keys.J) || this.taps.has("skill");
     const attack = Phaser.Input.Keyboard.JustDown(this.keys.K) || this.taps.has("attack");
-    if ((attack || skill) && time > this.attackAt && time >= this.dodgeUntil) {
+    if ((attack || skill) && !this.canAttack()) this.onBlockedAttack();
+    else if ((attack || skill) && time > this.attackAt && time >= this.dodgeUntil) {
       // K three times in a row: the third swing is a heavy hit.
       this.comboStep = !skill && time - this.comboAt < 650 ? (this.comboStep + 1) % 3 : 0;
       this.comboAt = time;
@@ -429,6 +449,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     }
     for (const hit of this.foes.update(time, delta, { x: this.hero.x, y: this.hero.y }, { highTide })) {
       if (time <= this.hurtAt) continue;
+      this.onHurt();
       this.hp -= hit.damage; this.hurtAt = time + 1000; this.hitsTaken++;
       this.knockedUntil = time + 260;
       this.hero.setVelocity(Math.sign(this.hero.x - hit.fromX || -this.facing) * 260, -230);

@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { gameHeight, gameWidth } from "./game/constants";
 import { GameScene } from "./scenes/GameScene";
 import { AnpingScene } from "./scenes/AnpingScene";
+import { HuweiScene } from "./scenes/HuweiScene";
 import { mountAdminDashboard } from "./adminDashboard";
 import "./styles.css";
 
@@ -10,6 +11,13 @@ export let game: Phaser.Game | undefined;
 
 if (!root) {
   throw new Error("Missing #app root.");
+}
+
+/** Online mode runs the multiplayer scene. Otherwise the standalone levels: the first one listed starts, `?level=huwei` jumps to 滬尾. */
+function soloScenes() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.has("online")) return GameScene;
+  return params.get("level") === "huwei" ? [HuweiScene, AnpingScene] : [AnpingScene, HuweiScene];
 }
 
 if (new URLSearchParams(window.location.search).has("admin")) {
@@ -38,6 +46,6 @@ if (new URLSearchParams(window.location.search).has("admin")) {
       autoCenter: Phaser.Scale.CENTER_BOTH,
       autoRound: true
     },
-    scene: new URLSearchParams(window.location.search).has("online") ? GameScene : AnpingScene
+    scene: soloScenes()
   });
 }
