@@ -286,11 +286,20 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     this.physics.pause();
   }
   protected closeDialog() { this.dialog?.destroy(true); this.dialog = undefined; this.dialogConfirm = undefined; this.tapClose = false; this.physics.resume(); }
+  /**
+   * Put something into the open dialog. The dialog is pinned to the screen (scroll factor 0), but Phaser checks
+   * taps against each child's own scroll factor, so a tappable child must be pinned too or a tap misses it
+   * once the camera has moved (and then counts as a tap outside the dialog, which closes it).
+   */
+  protected addToDialog(...objects: Phaser.GameObjects.GameObject[]) {
+    for (const o of objects) (o as unknown as Phaser.GameObjects.Components.ScrollFactor).setScrollFactor?.(0);
+    this.dialog?.add(objects);
+  }
   /** A clickable button inside the open dialog; F does the same. */
   protected dialogButton(text: string, x: number, y: number, action: () => void) {
     const b = this.add.text(x, y, `[ ${text}${this.ui("（F）", "")} ]`, { fontFamily: soloFont, fontSize: "24px", color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 18, y: 12 } }).setInteractive({ useHandCursor: true });
     b.on("pointerdown", action);
-    this.dialog?.add(b);
+    this.addToDialog(b);
     this.dialogConfirm = action;
   }
   protected tagCount() { return this.level.tags.filter((_, i) => this.has(`tag${i}`)).length; }
