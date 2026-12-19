@@ -1,0 +1,453 @@
+import Phaser from "phaser";
+import { TouchControls, type TouchAction } from "./touchControls";
+import { createSoloCombatAnims, playHeroPose, preloadSoloCombat, SoloCombatFeel, SoloEnemies, type HeroPose } from "./soloCombat";
+
+/**
+ * Shared base for the standalone (single-player) levels.
+ * It owns everything a level plays the same way: the hero (move, jump, combo, skill, dodge, damage),
+ * dialogs, the HUD, touch controls, the browser save, checkpoints, the tide and its water,
+ * collectibles and S/A/B grading. A level adds its own map, spots, enemies, quests and words.
+ */
+
+export const soloFont = '"Microsoft JhengHei", sans-serif';
+export const SOLO_ASSET = `${import.meta.env.BASE_URL}assets/`;
+const WALK_SPEED = 235 * 0.9;
+
+export interface SoloProgress { version: 1; flags: string[]; gold: number; checkpoint: number }
+/** `after`: the spot stays hidden until that flag is earned. */
+export interface SoloSpot { id: string; x: number; y: number; label: string; color: number; after?: string; hideLabel?: boolean }
+/** Pixel art reused from the multiplayer build (p8/p9). `feet` is the art's bottom row as a share of the frame. */
+export interface SoloSpotArt { key: string; height: number; feet: number; anim?: boolean }
+
+export const SOLO_RANKS = ["S", "A", "B"] as const;
+export type SoloRank = typeof SOLO_RANKS[number];
+/** [max seconds, max hits] for S and A. */
+export interface SoloRankLimits { S: readonly [number, number]; A: readonly [number, number] }
+
+export interface SoloLevelConfig {
+  sceneKey: string;
+  saveKey: string;
+  width: number;
+  height: number;
+  /** Where a new save starts, and where a timed challenge starts. */
+  startCheckpoint: number;
+  /** Every checkpoint x a save may hold, with the name shown after a respawn. */
+  checkpoints: Record<number, string>;
+  /** Spritesheets [key, path under assets/, frameWidth, frameHeight]; each gets a `${key}-idle` loop. */
+  sheets: [string, string, number, number][];
+  images: [string, string][];
+  spots: SoloSpot[];
+  spotArt: Record<string, SoloSpotArt>;
+  /** Collectibles [x, y], picked up by walking through. Flags are `tag0`, `tag1`, … */
+  tags: [number, number][];
+  tide: { period: number; lowMs: number; lowY: number; highY: number };
+  rankLimits: { story: SoloRankLimits; challenge: SoloRankLimits };
+  /** Prompt shown when no spot is near. */
+  idlePrompt: string;
+  keyHint: string;
+}
+
+export abstract class SoloLevelScene extends Phaser.Scene {
+  protected readonly level: SoloLevelConfig;
+  protected progress!: SoloProgress;
+  protected hero!: Phaser.Physics.Arcade.Sprite;
+  protected keys!: Record<string, Phaser.Input.Keyboard.Key>;
+  protected platforms!: Phaser.Physics.Arcade.StaticGroup;
+  protected hud!: Phaser.GameObjects.Text;
+  protected prompt!: Phaser.GameObjects.Text;
+  protected dialog?: Phaser.GameObjects.Container;
+  protected labels = new Map<string, Phaser.GameObjects.Text>();
+  protected markers = new Map<string, Phaser.GameObjects.Rectangle | Phaser.GameObjects.Sprite>();
+  protected feel!: SoloCombatFeel;
+  protected foes!: SoloEnemies;
+  /** The visible hero. The physics sprite `hero` stays invisible so wider attack frames never shift its body. */
+  protected heroArt!: Phaser.GameObjects.Sprite;
+  protected comboText!: Phaser.GameObjects.Text;
+  protected hp = 100;
+  protected hurtAt = 0;
+  protected attackAt = 0;
+  protected facing = 1;
+  protected comboStep = 0;
+  protected comboAt = 0;
+  protected swingUntil = 0;
+  protected dodgeUntil = 0;
+  protected dodgeReadyAt = 0;
+  protected knockedUntil = 0;
+  protected ghostAt = 0;
+  protected chainHits = 0;
+  protected chainAt = 0;
+  protected combatTipShown = false;
+  /** This visit only (not saved): play time, hits taken, and the timed challenge run. */
+  protected runMs = 0;
+  protected hitsTaken = 0;
+  protected challenge = false;
+  protected runCheckpoint = 0;
+  protected tagArt = new Map<number, Phaser.GameObjects.Graphics>();
+  protected dialogConfirm?: () => void;
+  protected tide = 0;
+  protected storageMessage = "";
+  protected water?: Phaser.GameObjects.Rectangle;
+  protected waves?: Phaser.GameObjects.Graphics;
+  protected waterY = 0;
+  protected submergedMs = 0;
+  protected tideClock = 0;
+  protected notice!: Phaser.GameObjects.Text;
+  protected noticeUntil = 0;
+  protected keyHint!: Phaser.GameObjects.Text;
+  protected touch!: TouchControls;
+  /** This frame's touch taps (empty on desktop). */
+  protected taps = new Set<TouchAction>();
+  /** A tap outside the dialog's own buttons closes it on the next update, like E. */
+  protected tapClose = false;
+  private readonly unlockAudio = () => this.feel.audio.unlock();
+
+  constructor(level: SoloLevelConfig) {
+    super(level.sceneKey);
+    this.level = level;
+    // Kept across scene restarts (the timed challenge), like the save it mirrors.
+    this.progress = { version: 1, flags: [], gold: 0, checkpoint: level.startCheckpoint };
+  }
+
+  // ---- What each level provides ----
+  /** Background, titles, floors (call `floor`), water (call `createWater`) and signs. Runs before the hero exists. */
+  protected abstract buildWorld(): void;
+  /** Props drawn after the spots and before the collectibles. */
+  protected placeProps(): void {}
+  /** Enemies. Runs after the collectibles are placed. */
+  protected abstract spawnFoes(): void;
+  /** Last step of create(): opening dialog or challenge notice. */
+  protected onReady(): void {}
+  protected abstract interact(id: string): void;
+  protected abstract objective(): string;
+  protected abstract showNotes(): void;
+  protected abstract hudText(low: boolean, warning: boolean): string;
+  /** The checkpoint x the hero is standing at, or 0. */
+  protected abstract checkpointAt(grounded: boolean): number;
+  /** Extra per-frame warnings about the tide (for example near a low-tide path). */
+  protected tideWarning(_warning: boolean): void {}
+
+  /** Runs before every create(), including a restart for the timed challenge, so nothing carries over. */
+  init(data?: { challenge?: boolean }) {
+    this.challenge = !!data?.challenge;
+    this.tapClose = false;
+    this.runCheckpoint = this.level.startCheckpoint;
+    this.runMs = 0; this.hitsTaken = 0;
+    this.hp = 100; this.hurtAt = 0; this.attackAt = 0; this.facing = 1;
+    this.comboStep = 0; this.comboAt = 0; this.swingUntil = 0; this.dodgeUntil = 0; this.dodgeReadyAt = 0;
+    this.knockedUntil = 0; this.ghostAt = 0; this.chainHits = 0; this.chainAt = 0;
+    this.tide = 0; this.tideClock = 0; this.waterY = this.level.tide.lowY; this.submergedMs = 0; this.noticeUntil = 0;
+    this.dialog = undefined; this.dialogConfirm = undefined;
+    this.labels.clear(); this.markers.clear(); this.tagArt.clear();
+  }
+
+  preload() {
+    this.load.spritesheet("solo-player", `${SOLO_ASSET}p8/characters/player/player_idle.png`, { frameWidth: 80, frameHeight: 80 });
+    // Missing files only log a warning; every art slot falls back to the old colour block.
+    for (const [key, path, frameWidth, frameHeight] of this.level.sheets) this.load.spritesheet(key, SOLO_ASSET + path, { frameWidth, frameHeight });
+    for (const [key, path] of this.level.images) this.load.image(key, SOLO_ASSET + path);
+    preloadSoloCombat(this, import.meta.env.BASE_URL);
+  }
+
+  create() {
+    const L = this.level;
+    this.readSave();
+    this.physics.world.setBounds(0, 0, L.width, L.height);
+    this.cameras.main.setBounds(0, 0, L.width, L.height).setBackgroundColor(0x163b44);
+    this.platforms = this.physics.add.staticGroup();
+    this.feel = new SoloCombatFeel(this, soloFont, () => !this.dialog);
+    this.foes = new SoloEnemies(this, this.feel, soloFont);
+    createSoloCombatAnims(this);
+    for (const [key] of L.sheets) {
+      if (this.art(key) && !this.anims.exists(`${key}-idle`)) this.anims.create({ key: `${key}-idle`, frames: this.anims.generateFrameNumbers(key, { start: 0, end: 3 }), frameRate: 5, repeat: -1 });
+    }
+    this.buildWorld();
+    this.hero = this.physics.add.sprite(this.spawnX(), 420, "solo-player").setDisplaySize(56, 56).setDepth(8);
+    this.hero.setSize(25, 44).setOffset(27, 25).setCollideWorldBounds(true).setVisible(false);
+    this.heroArt = this.add.sprite(this.hero.x, this.hero.y, "solo-player").setScale(0.7).setDepth(8);
+    playHeroPose(this.heroArt, "idle", "solo-player");
+    this.physics.add.collider(this.hero, this.platforms);
+    this.cameras.main.startFollow(this.hero, true, 0.12, 0.12, -180, 30);
+    this.keys = this.input.keyboard!.addKeys("A,D,W,E,F,K,J,L,Q,R,M,SHIFT,ESC,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
+    for (const s of L.spots) {
+      // Every spot stands on a floor whose top is 40 px below the spot's y.
+      const a = L.spotArt[s.id];
+      const marker = a && this.art(a.key)
+        ? this.add.sprite(s.x, s.y + 40, a.key).setOrigin(0.5, a.feet)
+        : this.add.rectangle(s.x, s.y, 30, 40, s.color).setStrokeStyle(2, 0x172e31);
+      if (a && marker instanceof Phaser.GameObjects.Sprite) {
+        marker.setScale(a.height / marker.height);
+        if (a.anim) marker.play(`${a.key}-idle`);
+      }
+      this.markers.set(s.id, marker);
+      this.labels.set(s.id, this.add.text(s.x, Math.min(s.y - 43, marker.getTopCenter().y! - 14), s.label, { fontFamily: soloFont, fontSize: "16px", color: "#fff0cc", backgroundColor: "#16332e" }).setOrigin(0.5));
+    }
+    this.placeProps();
+    L.tags.forEach(([x, y], i) => {
+      if (this.has(`tag${i}`)) return;
+      const g = this.add.graphics().setPosition(x, y).setDepth(6);
+      g.fillStyle(0xffe08a, 0.25).fillCircle(0, 0, 15);
+      g.fillStyle(0xf3e2b0).fillRect(-7, -9, 14, 19).lineStyle(2, 0x8a6a3a).strokeRect(-7, -9, 14, 19);
+      g.fillStyle(0x5a4630).fillCircle(0, -5, 2).lineStyle(1, 0x5a4630).lineBetween(0, -5, -5, -16);
+      this.tweens.add({ targets: g, y: y - 6, yoyo: true, repeat: -1, duration: 700, ease: "Sine.easeInOut" });
+      this.tagArt.set(i, g);
+    });
+    this.foes.onNotice = text => this.notify(text);
+    this.spawnFoes();
+    this.hud = this.add.text(18, 12, "", { fontFamily: soloFont, fontSize: "17px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setScrollFactor(0).setDepth(30);
+    this.prompt = this.add.text(480, 493, "", { fontFamily: soloFont, fontSize: "18px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(30);
+    this.comboText = this.add.text(940, 70, "", { fontFamily: soloFont, fontSize: "30px", color: "#ffd36d", stroke: "#102a2e", strokeThickness: 5 }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(30);
+    this.notice = this.add.text(480, 100, "", { fontFamily: soloFont, fontSize: "20px", color: "#ffe6a8", backgroundColor: "#102a2e", padding: { x: 14, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(40).setVisible(false);
+    this.keyHint = this.add.text(18, 463, L.keyHint, { fontFamily: soloFont, fontSize: "14px", color: "#bad6cd" }).setScrollFactor(0).setDepth(30);
+    this.updateLabels();
+    this.input.keyboard!.on("keydown-ESC", () => this.closeDialog());
+    this.touch = new TouchControls(this, soloFont, () => {
+      // Touch mode: the key list is unreadable on a phone and the buttons already say what they do.
+      this.keyHint.setVisible(false);
+      this.prompt.setFontSize(22).setY(512);
+    });
+    this.input.on("pointerdown", (_p: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
+      if (this.touch.enabled && this.dialog && !over.some(o => this.dialog!.exists(o))) this.tapClose = true;
+    });
+    // First touch unlocks sound on phones (iOS stays silent otherwise). Desktop mouse and keys are untouched.
+    window.addEventListener("touchend", this.unlockAudio, { passive: true });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => window.removeEventListener("touchend", this.unlockAudio));
+    this.onReady();
+  }
+
+  // ---- Helpers for levels ----
+  /** Pick the desktop or touch wording for a hint. */
+  protected ui(keys: string, touch: string) { return this.touch?.enabled ? touch : keys; }
+  /** True when a texture actually loaded (a failed load leaves no texture behind). */
+  protected art(key: string) { return this.textures.exists(key); }
+  /** A one-way platform: the hero can jump up through it from below. */
+  protected floor(left: number, right: number, top: number, tile = top >= 500 ? "solo-floor-dock" : "solo-floor-wood") {
+    const r = this.add.rectangle((left + right) / 2, top + 12, right - left, 24, 0x846d4e).setStrokeStyle(2, 0xb69d6a);
+    // Collision stays on the rectangle; the tile art only draws over it.
+    if (this.art(tile)) {
+      r.setVisible(false);
+      this.add.tileSprite(r.x, r.y, right - left, 24, tile).setTileScale(24 / 64);
+    }
+    this.physics.add.existing(r, true); this.platforms.add(r);
+    const body = r.body as Phaser.Physics.Arcade.StaticBody;
+    body.checkCollision.down = false;
+    body.checkCollision.left = false;
+    body.checkCollision.right = false;
+  }
+  /** The tide's water surface. The visible surface is also the drowning line. */
+  protected createWater() {
+    const { width, height } = this.level;
+    this.water = this.add.rectangle(width / 2, height, width, 60, 0x318da3, 0.65).setOrigin(0.5, 1).setDepth(4);
+    this.waves = this.add.graphics().setDepth(5);
+  }
+  protected notify(text: string) { this.notice.setText(text).setVisible(true); this.noticeUntil = this.time.now + 3500; }
+  protected has(id: string) { return this.progress.flags.includes(id); }
+  protected shown(s: SoloSpot) { return !s.after || this.has(s.after); }
+  protected award(id: string, gold = 0) {
+    if (this.has(id)) return;
+    this.progress.flags.push(id); this.progress.gold += gold; this.save(); this.updateLabels();
+  }
+  protected readSave() {
+    try {
+      const p = JSON.parse(localStorage.getItem(this.level.saveKey) || "null");
+      if (p?.version === 1 && Array.isArray(p.flags) && p.flags.every((v: unknown) => typeof v === "string") && Number.isFinite(p.gold) && Object.keys(this.level.checkpoints).map(Number).includes(p.checkpoint)) this.progress = p;
+    } catch { this.storageMessage = "無法讀取舊存檔，本次使用新進度"; }
+  }
+  protected save() {
+    try { localStorage.setItem(this.level.saveKey, JSON.stringify(this.progress)); this.storageMessage = "已儲存"; }
+    catch { this.storageMessage = "本機儲存不可用，離開後進度可能遺失"; }
+  }
+  protected updateLabels() {
+    for (const s of this.level.spots) {
+      this.labels.get(s.id)?.setText(`${s.label}${this.has(s.id) ? " ✓" : ""}`).setVisible(this.shown(s) && !s.hideLabel);
+      this.markers.get(s.id)?.setVisible(this.shown(s));
+    }
+  }
+  protected show(title: string, body: string) {
+    this.closeDialog(); this.hero?.setVelocityX(0);
+    const bg = this.add.rectangle(480, 270, 850, 340, 0x102a2e, 0.98).setStrokeStyle(2, 0xd5b675);
+    const t = this.add.text(85, 125, title, { fontFamily: soloFont, fontSize: "26px", color: "#f2d5a0" });
+    const b = this.add.text(85, 176, body, { fontFamily: soloFont, fontSize: "19px", color: "#e2eadd", wordWrap: { width: 780 }, lineSpacing: 9 });
+    this.dialog = this.add.container(0, 0, [bg, t, b]).setScrollFactor(0).setDepth(100);
+    this.physics.pause();
+  }
+  protected closeDialog() { this.dialog?.destroy(true); this.dialog = undefined; this.dialogConfirm = undefined; this.tapClose = false; this.physics.resume(); }
+  /** A clickable button inside the open dialog; F does the same. */
+  protected dialogButton(text: string, x: number, y: number, action: () => void) {
+    const b = this.add.text(x, y, `[ ${text}${this.ui("（F）", "")} ]`, { fontFamily: soloFont, fontSize: "24px", color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 18, y: 12 } }).setInteractive({ useHandCursor: true });
+    b.on("pointerdown", action);
+    this.dialog?.add(b);
+    this.dialogConfirm = action;
+  }
+  protected tagCount() { return this.level.tags.filter((_, i) => this.has(`tag${i}`)).length; }
+  protected bestRank(prefix: string): SoloRank | undefined { return SOLO_RANKS.find(r => this.has(`${prefix}${r}`)); }
+  /** Grade a run and keep the best grade as a flag such as `rankA` or `challengeRankS`. */
+  protected grade(kind: "story" | "challenge") {
+    const secs = this.runMs / 1000;
+    const limits = this.level.rankLimits[kind];
+    const rank: SoloRank = secs <= limits.S[0] && this.hitsTaken <= limits.S[1] ? "S" : secs <= limits.A[0] && this.hitsTaken <= limits.A[1] ? "A" : "B";
+    const prefix = kind === "story" ? "rank" : "challengeRank";
+    const best = this.bestRank(prefix);
+    if (!best || SOLO_RANKS.indexOf(rank) < SOLO_RANKS.indexOf(best)) this.award(`${prefix}${rank}`);
+    const clock = `${Math.floor(secs / 60)} 分 ${Math.floor(secs % 60)} 秒`;
+    return { rank, text: `評等 ${rank}（用時 ${clock}・受傷 ${this.hitsTaken} 次）　最佳 ${this.bestRank(prefix)}` };
+  }
+  protected spawnX() { return this.challenge ? this.runCheckpoint : this.progress.checkpoint; }
+  private pickTags() {
+    const tags = this.level.tags;
+    for (const [i, g] of this.tagArt) {
+      if (Math.abs(tags[i][0] - this.hero.x) > 26 || Math.abs(tags[i][1] - this.hero.y) > 40) continue;
+      this.tagArt.delete(i);
+      this.award(`tag${i}`, 5);
+      this.feel.burst(g.x, g.y, 0xffe08a);
+      g.destroy();
+      this.feel.audio.playVolumePreview();
+      const n = this.tagCount();
+      if (n === tags.length) { this.award("tagsAll", 30); this.feel.audio.playLevelUpSound(); this.notify(this.tagsDoneText()); }
+      else this.notify(this.tagPickedText(n, tags.length));
+    }
+  }
+  protected tagPickedText(n: number, total: number) { return `撿到遺落的貨籤 ${n}/${total}（+5 金幣）`; }
+  protected tagsDoneText() { return "遺落的貨籤全部找齊！額外獲得 30 金幣"; }
+  protected respawn(reason = "手動返回檢查點") {
+    this.hero.setPosition(this.spawnX(), 420).setVelocity(0, 0);
+    this.hp = 100; this.hurtAt = this.time.now + 2500; this.submergedMs = 0;
+    this.knockedUntil = 0; this.dodgeUntil = 0; this.swingUntil = 0;
+    this.foes.clearProjectiles();
+    this.heroArt.setPosition(this.hero.x, this.hero.y);
+    this.show("已返回檢查點", `${reason}\n\n回到${this.level.checkpoints[this.spawnX()] ?? "檢查點"}，體力已恢復。\n任務、藏物與金幣都保留，不扣獎勵。\n\n${this.ui("按 E 或 Esc 繼續", "點一下畫面繼續")}。`);
+  }
+
+  update(time: number, delta: number) {
+    if (!this.hero) return;
+    const L = this.level;
+    if (this.dialog) {
+      // Taps made while a dialog is open (including the one that closes it) don't carry over.
+      this.touch.frame(time);
+      if (this.dialogConfirm && Phaser.Input.Keyboard.JustDown(this.keys.F)) { this.dialogConfirm(); return; }
+      if (Phaser.Input.Keyboard.JustDown(this.keys.E) || this.tapClose) this.closeDialog();
+      return;
+    }
+    if (this.feel.frozen(time)) return;
+    // Read touch only after hit-stop, so a tap during the freeze still lands, like a held key.
+    this.taps = this.touch.frame(time);
+    this.tideClock += Math.min(delta, 100);
+    this.runMs += Math.min(delta, 100);
+    this.tide = this.tideClock % L.tide.period;
+    const low = this.tide < L.tide.lowMs;
+    const warning = low && this.tide > L.tide.lowMs - 4000;
+    // The visible water surface is also the actual drowning threshold.
+    const targetWaterY = low ? L.tide.lowY : L.tide.highY;
+    this.waterY = Phaser.Math.Linear(this.waterY, targetWaterY, Math.min(delta / 900, 1));
+    this.water?.setDisplaySize(L.width, L.height - this.waterY).setFillStyle(low ? 0x318da3 : 0x4076bc, 0.68);
+    if (this.waves) {
+      this.waves.clear().lineStyle(3, warning ? 0xffc06a : 0xa8ebef, 0.9);
+      for (let x = 0; x < L.width; x += 35) {
+        this.waves.lineBetween(x, this.waterY + Math.sin(time / 350 + x / 35) * 3, x + 25, this.waterY + Math.sin(time / 350 + x / 35 + 1) * 3);
+      }
+    }
+    this.notice.setVisible(time < this.noticeUntil);
+    const input = (this.keys.D.isDown || this.touch.held("right") ? 1 : 0) - (this.keys.A.isDown || this.touch.held("left") ? 1 : 0);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.M) || this.taps.has("mute")) this.notify(this.feel.toggleMute() ? this.ui("音效已關閉（M 重新開啟）", "音效已關閉（再點「靜音」開啟）") : "音效已開啟");
+    if ((Phaser.Input.Keyboard.JustDown(this.keys.L) || Phaser.Input.Keyboard.JustDown(this.keys.SHIFT) || this.taps.has("dodge")) && time > this.dodgeReadyAt && time > this.knockedUntil) {
+      if (input) this.facing = input;
+      this.dodgeUntil = time + 260; this.dodgeReadyAt = time + 650;
+      this.hurtAt = Math.max(this.hurtAt, time + 380);
+      this.feel.dodgeSound();
+    }
+    if (time < this.dodgeUntil) {
+      this.hero.setVelocityX(this.facing * 480);
+      if (time > this.ghostAt) { this.feel.afterimage(this.heroArt); this.ghostAt = time + 45; }
+    } else if (time >= this.knockedUntil) {
+      // Swinging slows you down so each hit feels planted.
+      this.hero.setVelocityX(input * WALK_SPEED * (time < this.swingUntil ? 0.35 : 1));
+      if (input && time >= this.swingUntil) this.facing = input;
+    }
+    if ((Phaser.Input.Keyboard.JustDown(this.keys.W) || Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || this.taps.has("jump")) && (this.hero.body as Phaser.Physics.Arcade.Body).blocked.down) this.hero.setVelocityY(-530);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.R) || this.taps.has("checkpoint")) { this.respawn(); return; }
+    if (this.hero.y > L.height - 30) { this.respawn("落入深水，船工將你救回岸上。"); return; }
+    this.submergedMs = this.hero.y > this.waterY ? this.submergedMs + delta : 0;
+    if (this.submergedMs > 0) this.notify("水位已淹過通道！快回岸上或跳上木台");
+    if (this.submergedMs > 1600) { this.respawn("在漲潮通道停留太久，船工將你救回岸上。"); return; }
+    this.tideWarning(warning);
+    const checkpoint = this.checkpointAt((this.hero.body as Phaser.Physics.Arcade.Body).blocked.down);
+    if (checkpoint && checkpoint > this.spawnX()) {
+      if (this.challenge) this.runCheckpoint = checkpoint; else { this.progress.checkpoint = checkpoint; this.save(); }
+      this.notify("檢查點已更新，失足後會從附近重新出發");
+    }
+    this.pickTags();
+    // Closest visible spot wins, so neighbouring spots don't shadow each other.
+    const near = L.spots.filter(s => this.shown(s) && Math.abs(s.x - this.hero.x) < 65 && Math.abs(s.y - this.hero.y) < 80)
+      .sort((a, b) => Math.abs(a.x - this.hero.x) - Math.abs(b.x - this.hero.x))[0];
+    this.prompt.setText(near ? `${this.ui("E", "互動")} · ${near.label}` : L.idlePrompt);
+    this.touch.setInteractReady(!!near);
+    if (near && (Phaser.Input.Keyboard.JustDown(this.keys.E) || this.taps.has("interact"))) this.interact(near.id);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.Q) || this.taps.has("notes")) this.showNotes();
+    if (this.fight(time, delta, !low)) return;
+    this.hud.setText(this.hudText(low, warning));
+    this.syncHeroArt(time);
+  }
+
+  /** Seconds left in the current low or high tide, for the HUD. */
+  protected tideSecondsLeft(low: boolean) { return Math.ceil((low ? this.level.tide.lowMs - this.tide : this.level.tide.period - this.tide) / 1000); }
+
+  /** Attacks, the skill, enemy moves and the damage the hero takes. */
+  private fight(time: number, delta: number, highTide: boolean): boolean {
+    const skill = Phaser.Input.Keyboard.JustDown(this.keys.J) || this.taps.has("skill");
+    const attack = Phaser.Input.Keyboard.JustDown(this.keys.K) || this.taps.has("attack");
+    if ((attack || skill) && time > this.attackAt && time >= this.dodgeUntil) {
+      // K three times in a row: the third swing is a heavy hit.
+      this.comboStep = !skill && time - this.comboAt < 650 ? (this.comboStep + 1) % 3 : 0;
+      this.comboAt = time;
+      const heavy = !skill && this.comboStep === 2;
+      this.attackAt = time + (skill ? 950 : heavy ? 380 : 230);
+      this.swingUntil = time + (skill ? 340 : 280);
+      playHeroPose(this.heroArt, skill ? "skill" : "attack", "solo-player", true);
+      this.heroArt.setFlipX(this.facing < 0);
+      this.feel.swingSound(skill);
+      if (skill) {
+        const arc = this.add.graphics().setPosition(this.hero.x, this.hero.y).setScale(this.facing, 1).setDepth(10);
+        arc.lineStyle(12, 0x8defff, 0.95).beginPath().arc(0, 0, 145, -1.1, 1.1, false).strokePath();
+        arc.fillStyle(0x8defff, 0.25).fillTriangle(12, 0, 140, -48, 140, 48);
+        this.tweens.add({ targets: arc, alpha: 0, scaleX: this.facing * 1.1, duration: 320, onComplete: () => arc.destroy() });
+      } else this.feel.slash(this.hero.x, this.hero.y, this.facing, heavy);
+      const result = this.foes.strike(time, this.hero.x, this.hero.y, this.facing, skill
+        ? { range: 155, damage: 2, knock: 300, heavy: true }
+        : heavy ? { range: 110, damage: 2, knock: 360, heavy: true } : { range: 95, damage: 1, knock: 200, heavy: false });
+      if (result.hits) {
+        this.chainHits = time - this.chainAt < 1500 ? this.chainHits + result.hits : result.hits;
+        this.chainAt = time;
+        if (this.chainHits >= 2) { this.comboText.setText(`${this.chainHits} 連擊！`).setScale(1.35).setAlpha(1); this.tweens.add({ targets: this.comboText, scale: 1, duration: 140 }); }
+        this.feel.hitSound(skill, result.kills > 0);
+        this.cameras.main.shake(result.kills ? 150 : 80, result.kills ? 0.008 : heavy || skill ? 0.005 : 0.003);
+        this.feel.hitStop(result.kills ? 95 : heavy || skill ? 75 : 50);
+      }
+    }
+    if (time - this.chainAt > 1500) this.comboText.setAlpha(Math.max(0, this.comboText.alpha - delta / 300));
+    if (!this.combatTipShown && this.foes.alive().some(e => Math.abs(e.body.x - this.hero.x) < 260 && Math.abs(e.floorY - 20 - this.hero.y) < 60)) {
+      this.combatTipShown = true;
+      this.notify(this.ui("敵人閃紅、頭上出現「!」就要撲過來了：按 L 閃避，K 連按三下打出重擊", "敵人閃紅、頭上出現「!」就要撲過來了：按閃避，攻擊連點三下打出重擊"));
+    }
+    for (const hit of this.foes.update(time, delta, { x: this.hero.x, y: this.hero.y }, { highTide })) {
+      if (time <= this.hurtAt) continue;
+      this.hp -= hit.damage; this.hurtAt = time + 1000; this.hitsTaken++;
+      this.knockedUntil = time + 260;
+      this.hero.setVelocity(Math.sign(this.hero.x - hit.fromX || -this.facing) * 260, -230);
+      this.feel.floatText(this.hero.x, this.hero.y, `−${hit.damage}`, "#ff9797");
+      this.feel.hurtSound();
+      this.cameras.main.flash(100, 120, 20, 20);
+      this.cameras.main.shake(120, 0.006);
+      if (this.hp <= 0) { this.respawn("體力耗盡，已在附近檢查點休息恢復。"); return true; }
+    }
+    return false;
+  }
+
+  /** Keep the visible hero on the physics body and pick its pose. */
+  private syncHeroArt(time: number) {
+    this.heroArt.setPosition(this.hero.x, this.hero.y).setAlpha(time < this.hurtAt ? 0.65 : 1);
+    if (time < this.swingUntil) return;
+    this.heroArt.setFlipX(this.facing < 0);
+    const body = this.hero.body as Phaser.Physics.Arcade.Body;
+    const pose: HeroPose = !body.blocked.down ? "jump" : Math.abs(body.velocity.x) > 5 ? "run" : "idle";
+    playHeroPose(this.heroArt, pose, "solo-player");
+  }
+}
