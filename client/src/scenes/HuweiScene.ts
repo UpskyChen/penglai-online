@@ -110,6 +110,9 @@ const HUWEI: SoloLevelConfig = {
 export class HuweiScene extends SoloLevelScene {
   private carrying = false;
   private carryArt?: Phaser.GameObjects.Graphics;
+  /** The tide clock under the HUD: a bar split into the low and high part of one cycle, with a moving marker. */
+  private tideBar?: Phaser.GameObjects.Graphics;
+  private tideBarText: Phaser.GameObjects.Text[] = [];
   private lastGround = { x: 0, y: 0 };
   private lampGlow: Phaser.GameObjects.Graphics[] = [];
   private fog: Phaser.GameObjects.Rectangle[] = [];
@@ -128,6 +131,7 @@ export class HuweiScene extends SoloLevelScene {
   init(data?: { challenge?: boolean }) {
     super.init(data);
     this.carrying = false; this.carryArt = undefined; this.labelBoards = undefined;
+    this.tideBar = undefined; this.tideBarText = [];
     this.lampGlow = []; this.fog = [];
     this.openedCrates.clear();
     this.challengeBossDown = false; this.wrongReads = 0; this.wasLow = true;
@@ -140,6 +144,24 @@ export class HuweiScene extends SoloLevelScene {
     this.lastGround = { x: this.hero.x, y: this.spawnY() + 40 };
     this.carryArt = this.add.graphics().setDepth(9).setVisible(false);
     this.drawCrate(this.carryArt, 0, 0);
+    this.tideBar = this.add.graphics().setScrollFactor(0).setDepth(30);
+    const label = (text: string, color: string) => this.add.text(0, 0, text, { fontFamily: font, fontSize: "13px", color }).setOrigin(0.5).setScrollFactor(0).setDepth(31);
+    this.tideBarText = [label("水低・沙洲露出", "#3a2a12"), label("水高・船能靠岸", "#ffffff")];
+  }
+  private drawTideBar() {
+    if (!this.tideBar) return;
+    const { period, lowMs } = this.level.tide;
+    const x = 18, y = this.hud.getBottomLeft().y! + 6, w = 300, h = 20;
+    const split = x + w * lowMs / period;
+    const at = x + w * this.tide / period;
+    this.tideBar.clear()
+      .fillStyle(0x102a2e, 0.85).fillRect(x - 3, y - 3, w + 6, h + 6)
+      .fillStyle(0xd9b77a).fillRect(x, y, split - x, h)
+      .fillStyle(0x4076bc).fillRect(split, y, x + w - split, h)
+      .fillStyle(0xffffff).fillTriangle(at - 7, y - 4, at + 7, y - 4, at, y + 7)
+      .lineStyle(3, 0xffffff).lineBetween(at, y, at, y + h);
+    this.tideBarText[0]?.setPosition((x + split) / 2, y + h / 2);
+    this.tideBarText[1]?.setPosition((split + x + w) / 2, y + h / 2);
   }
 
   update(time: number, delta: number) {
@@ -151,6 +173,7 @@ export class HuweiScene extends SoloLevelScene {
     if (!this.hero) return;
     if ((this.hero.body as Phaser.Physics.Arcade.Body).blocked.down) this.lastGround = { x: this.hero.x, y: this.hero.y };
     this.carryArt?.setVisible(this.carrying).setPosition(this.heroArt.x, this.heroArt.y - 44);
+    this.drawTideBar();
     this.fog.forEach((f, i) => f.setAlpha(Phaser.Math.Linear(f.alpha, this.has(`lamp${i}`) ? 0.05 : 0.32, Math.min(delta / 500, 1))));
     this.lampGlow.forEach(g => g.setAlpha(0.75 + Math.sin(time / 260) * 0.2));
     const low = this.tide < this.level.tide.lowMs;
@@ -424,7 +447,7 @@ export class HuweiScene extends SoloLevelScene {
     options.forEach((o, i) => {
       const b = this.add.text(100 + i * width, y, `${this.ui(`${i + 1}. `, "")}${o}`, { fontFamily: font, fontSize: "21px", color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 14, y: 10 } }).setInteractive({ useHandCursor: true });
       b.on("pointerdown", () => pick(i));
-      this.dialog?.add(b);
+      this.addToDialog(b);
     });
   }
   private drawGauges(levels: number[]) {
@@ -445,18 +468,24 @@ export class HuweiScene extends SoloLevelScene {
   }
   private readGauge() {
     if (!this.has("axi")) { this.show("河岸潮尺", "潮尺上刻著水位。先找旁邊的測繪生阿汐，問問要抄什麼。"); return; }
-    if (this.has("gauge")) { this.show("河岸潮尺", `你已經抄好潮尺了。\n左上角會顯示現在退潮還是漲潮，以及還剩幾秒。\n漲潮時到卸貨點叫船。`); return; }
+    if (!this.has("tideIntro")) { this.explainTide(); return; }
+    if (this.has("gauge")) { this.show("河岸潮尺", `你已經抄好潮尺了。\n左上角的潮水條：白色記號走到藍色「水高」那段，就是漲潮。\n漲潮時到碼頭卸貨點叫船。`); return; }
     const rising = Phaser.Math.Between(0, 1) === 1;
     const start = rising ? Phaser.Math.Between(1, 3) : Phaser.Math.Between(4, 6);
     const levels = [0, 1, 2].map(i => start + (rising ? i : -i));
     const hint = this.wrongReads >= 2 ? "\n提示：三次的水線越來越高，就是在漲。" : "";
-    this.show("抄潮尺 1/2", `阿汐每 5 秒記一次刻度，記了三次。\n\n水位現在正在漲，還是在退？${hint}`);
+    this.show("抄潮尺 1/2", `阿汐每 5 秒記一次刻度，記了三次。\n\n水位現在正在漲，還是在退？${this.ui("（按 1 或 2 作答）", "（點下面的答案）")}${hint}`);
     this.drawGauges(levels);
     this.choices(["正在漲", "正在退"], i => {
       if ((i === 0) !== rising) { this.missRead(); return; }
       if (rising) this.askHighTide(levels);
       else this.askFalling(levels);
     });
+  }
+  /** One plain page on what the tide is, shown once before the gauge question. */
+  private explainTide() {
+    this.show("潮水是什麼？", `海水每天會一漲一退。在這一關，大約 36 秒輪一次：\n・潮水低（退潮）：河口變淺，沙洲露出來，可以走下去撿東西；但船開不進碼頭。\n・潮水高（漲潮）：水變深，船才開得進碼頭；但沙洲會被水淹掉。\n\n左上角的「潮水條」會告訴你現在水高還是水低，還要等幾秒。\n抄潮尺，就是學會看水正在漲還是在退。`);
+    this.dialogButton("看潮尺", 330, 382, () => { this.award("tideIntro"); this.readGauge(); });
   }
   private askHighTide(levels: number[]) {
     const answer = (6 - levels[2]) * 5;
@@ -490,8 +519,9 @@ export class HuweiScene extends SoloLevelScene {
   }
   protected hudText(low: boolean, warning: boolean) {
     const clock = this.challenge ? `   ⏱ ${(this.runMs / 1000).toFixed(1)} 秒` : "";
-    const tide = warning ? "⚠ 即將漲潮" : low ? "退潮・沙洲露出" : "漲潮・船可靠岸";
-    return `滬尾${this.challenge ? "・計時挑戰" : ""}   體力 ${this.hp}/100   金幣 ${this.progress.gold}   書頁 ${this.tagCount()}/5   燈 ${this.litCount()}/3${clock}   ${tide} ${this.tideSecondsLeft(low)}秒\n${this.objective()}   ｜${this.storageMessage}`;
+    const secs = this.tideSecondsLeft(low);
+    const tide = warning ? `⚠ ${secs} 秒後漲潮，沙洲會被淹掉` : low ? `潮水低：沙洲露出（${secs} 秒後漲潮）` : `潮水高：船能靠岸（${secs} 秒後退潮）`;
+    return `滬尾${this.challenge ? "・計時挑戰" : ""}   體力 ${this.hp}/100   金幣 ${this.progress.gold}   書頁 ${this.tagCount()}/5   燈 ${this.litCount()}/3${clock}\n${tide}\n${this.objective()}   ｜${this.storageMessage}`;
   }
   protected tideWarning(warning: boolean) {
     if (warning && this.hero.y > Y.sand - 60) this.notify("即將漲潮！離開沙洲，回到碼頭");
@@ -523,7 +553,7 @@ export class HuweiScene extends SoloLevelScene {
     if (!this.has("gauge")) return "到阿汐旁的潮尺抄刻度，看水正在漲還是退";
     const lit = this.litCount();
     if (lit < 3) return `點亮三盞航標燈（${lit}/3）：碼頭、河岸街屋、坡上石階`;
-    if (!this.has("called")) return this.tide < this.level.tide.lowMs ? "等漲潮（看左上角倒數），再到碼頭卸貨點叫船" : "漲潮了！到碼頭卸貨點叫船";
+    if (!this.has("called")) return this.tide < this.level.tide.lowMs ? "等潮水條走到藍色「水高」，再到碼頭卸貨點叫船" : "漲潮了！到碼頭卸貨點叫船";
     if (!this.has("boss")) return "把河口潮眼守衛引進碼頭航標燈的光裡，趁牠暈眩猛攻";
     if (!this.has("delivered")) return this.carrying ? "扛著書冊箱爬上石階，送到坡上學堂收件處" : `扛起書冊箱（${this.ui("E", "互動")}），送上坡到學堂收件處`;
     if (!this.has("matched")) return `找出洋文和漢字都對得上的那箱（${this.ui("Q", "筆記")} 看貨單）`;
@@ -547,7 +577,7 @@ export class HuweiScene extends SoloLevelScene {
         }
         this.show("測繪生阿汐", !this.has("gauge") ? "潮尺就在我右手邊，對它按一下就能抄刻度。"
           : this.litCount() < 3 ? `還有航標燈沒亮（${this.litCount()}/3）。碼頭這盞往右走就到；街屋那盞在醫館再過去；石階那盞要一路爬上坡。`
-            : !this.has("called") ? "燈都亮了！等左上角顯示漲潮，到卸貨點叫船。"
+            : !this.has("called") ? "燈都亮了！等左上角潮水條走到藍色「水高」，到卸貨點叫船。"
               : "碼頭上的怪影是河霧凝成的。把它引到航標燈的光裡，它會被照得睜不開眼！");
         break;
       case "gauge": this.readGauge(); break;
@@ -556,7 +586,7 @@ export class HuweiScene extends SoloLevelScene {
         if (!this.has("gauge")) { this.show("卸貨點", "先跟阿汐確認潮水，再決定什麼時候叫船。"); break; }
         if (this.litCount() < 3) { this.show("卸貨點", `航標燈還沒全亮，船在霧裡看不到碼頭（已點亮 ${this.litCount()}/3）。`); break; }
         if (this.has("called")) { this.show("卸貨點", "先擊退碼頭上的河口潮眼守衛，船才敢靠岸。"); break; }
-        if (this.tide < this.level.tide.lowMs) { this.show("還在退潮", `水太淺，船一靠近就會擱淺在沙洲上。\n等左上角顯示「漲潮」（還要約 ${this.tideSecondsLeft(true)} 秒）再來叫船。`); break; }
+        if (this.tide < this.level.tide.lowMs) { this.show("還在退潮", `水太淺，船一靠近就會擱淺在沙洲上。\n等左上角的潮水條走到藍色「水高」（還要約 ${this.tideSecondsLeft(true)} 秒）再來叫船。`); break; }
         this.award("called"); this.spawnBoss(); this.cameras.main.shake(200, 0.008);
         this.show("叫船！河霧凝成了守衛", "你揮旗叫船，船趁著大水駛進河口。\n就在這時，碼頭上的河霧凝成一個巨大的身影：河口潮眼守衛（虛構）。\n\n它在霧裡很兇，但怕光：把它引進碼頭航標燈的光圈裡，\n它會暈眩 3 秒，這時打它傷害加倍。\n半血時它會召來鬼火去吹燈，燈熄了要再點亮。");
         break;
