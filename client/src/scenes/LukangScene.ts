@@ -49,7 +49,7 @@ const MUDFLAT = { minX: 260, maxX: 1100 };
 /** The plank road's gaps, each with a step just below it. [left, right] */
 const GAPS: [number, number][] = [[500, 580], [800, 880]];
 /** Mud ditches in the back yard: they slow the hero and trap the boss. */
-const DITCHES: LightZone[] = [{ minX: 2940, maxX: 3000 }, { minX: 3120, maxX: 3180 }];
+const DITCHES: LightZone[] = [{ minX: 2915, maxX: 2985 }, { minX: 3125, maxX: 3195 }];
 const SACK_XS = [300, 380, 440, 640, 720, 940, 1010, 1070];
 /** Which sack carries which mark, as an offset from 陳家's mark; 0 is 陳家. Two layouts, one picked per save. */
 const SACK_LAYOUTS = [[1, 0, 2, 0, 3, 1, 0, 2], [0, 2, 1, 3, 0, 2, 0, 1]];
@@ -65,7 +65,7 @@ const spots: SoloSpot[] = [
   { id: "xiaoman", x: 2160, y: on(Y.ground), label: "學徒小滿", color: 0x8cdbd0 },
   { id: "gui", x: 2370, y: on(Y.ground), label: "商棧・阿桂", color: 0xe7a995 },
   { id: "desk", x: 2700, y: on(Y.roof), label: "二樓帳房桌", color: 0xc99b50 },
-  { id: "northShip", x: 3130, y: on(Y.ground), label: "北上船班", color: 0x8cdbd0, after: "settled" }
+  { id: "northShip", x: 3060, y: on(Y.ground), label: "北上船班", color: 0x8cdbd0, after: "settled" }
 ];
 const spotArt: Record<string, SoloSpotArt> = {
   boatman: npc("solo-npc-boatman"), gui: npc("solo-npc-gui"), chen: npc("solo-npc-chen"), atu: npc("solo-npc-atu"), xiaoman: npc("solo-npc-xiaoman"),
@@ -362,11 +362,11 @@ export class LukangScene extends SoloLevelScene {
     const body = this.art("lukang-guardian")
       ? this.add.sprite(3060, Y.ground, "lukang-guardian").setOrigin(0.5, 0.95).setScale(0.75).play("lukang-guardian-idle")
       : this.add.rectangle(3060, Y.ground, 64, 60, 0x8a6239).setStrokeStyle(3, 0xf0dfb4);
-    this.foes.add({ kind: "guardian", name: "貨棧巡弋者", body, hp: 30, minX: 2930, maxX: 3185, floorY: Y.ground, facesLeft: true,
+    this.foes.add({ kind: "guardian", name: "貨棧巡弋者", body, hp: 30, minX: 2930, maxX: 3180, floorY: Y.ground, facesLeft: true,
       lights: () => DITCHES,
       stunNotice: "貨棧巡弋者陷進淤泥拔不出腳！趁現在猛攻（傷害加倍）",
       summonNotice: "貨棧巡弋者敲響木箱，叫來了貨棧鼠！",
-      onSummon: () => { this.spawnRat(2960, 2930, 3185, Y.ground); this.spawnRat(3160, 2930, 3185, Y.ground); },
+      onSummon: () => { this.spawnRat(2960, 2930, 3180, Y.ground); this.spawnRat(3160, 2930, 3180, Y.ground); },
       onDefeat: () => {
         if (this.challenge) { this.challengeBossDown = true; this.notify("巡弋者倒下了！快回商棧門口找阿桂停錶"); return; }
         this.award("boss", 40);
@@ -472,7 +472,7 @@ export class LukangScene extends SoloLevelScene {
     if (x > 1180 && x < 1320) return 1250;
     if (x > 1500 && x < 1600) return 1550;
     if (x > 2280 && x < 2420) return 2330;
-    if (x > 2850 && x < 2920) return 2880;
+    if (x > 2850 && x < 2910) return 2880;
     if (x < 200) return 130;
     return 0;
   }
