@@ -197,6 +197,7 @@ export interface SoloEnemy {
   summonNotice?: string;
   /** Guardian only: lit zones that stun it, and when it can be stunned again. */
   lights?: () => LightZone[];
+  stunNotice?: string;
   stunUntil: number;
   stunReadyAt: number;
   /** Wisp only: where it drifts when idle, its height limits, and the lamp it wants to blow out. */
@@ -238,6 +239,8 @@ export interface SoloEnemyOptions {
   summonNotice?: string;
   /** Guardian only: standing in a lit zone stuns it for 3 s and it takes double damage. */
   lights?: () => LightZone[];
+  /** Guardian only: the notice shown when a lit zone stuns it (default: the lamplight line). */
+  stunNotice?: string;
   /** Wisp only: flies between minY and maxY (floor-top units) and drifts to `lure()`; after 2.5 s there it calls `onLure`. */
   minY?: number;
   maxY?: number;
@@ -304,7 +307,7 @@ export class SoloEnemies {
       dir: -1, vx: 0, state: "patrol", stateUntil: 0, hitAt: 0,
       hopY: 0, hopStart: 0, hopEnd: 0, nextActionAt: 0, phase: 1, enraged: false, engaged: false,
       onDefeat: o.onDefeat, onSummon: o.onSummon, route: o.route, routeIndex: 0, arena: o.arena,
-      tint: o.tint, summonNotice: o.summonNotice, lights: o.lights, stunUntil: 0, stunReadyAt: 0,
+      tint: o.tint, summonNotice: o.summonNotice, lights: o.lights, stunNotice: o.stunNotice, stunUntil: 0, stunReadyAt: 0,
       homeX: body.x, homeY: o.floorY, minY: o.minY ?? o.floorY, maxY: o.maxY ?? o.floorY,
       lure: o.lure, onLure: o.onLure, lureMs: 0, lureWarned: false,
       lowTideOnly: !!o.lowTideOnly, hidden: false, turnAt: 0,
@@ -475,7 +478,7 @@ export class SoloEnemies {
       // Lured into lamplight: dazed, open to hits (double damage in strike), and immune to light for a while after.
       e.stunUntil = time + STUN_MS; e.stunReadyAt = e.stunUntil + STUN_COOLDOWN_MS;
       e.state = "recover"; e.stateUntil = e.stunUntil; e.pending = undefined;
-      this.onNotice?.(`${e.name}被燈光照得睜不開眼！趁現在猛攻（傷害加倍）`);
+      this.onNotice?.(e.stunNotice ?? `${e.name}被燈光照得睜不開眼！趁現在猛攻（傷害加倍）`);
       this.feel.floatText(e.body.x, e.body.getTopCenter().y!, "暈眩！", "#ffe08a", 28);
       return 0;
     }

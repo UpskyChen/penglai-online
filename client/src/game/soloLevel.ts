@@ -37,6 +37,8 @@ export interface SoloLevelConfig {
   checkpointY?: Record<number, number>;
   /** Checkpoints in route order, for maps whose route doubles back (default: left to right by x). */
   checkpointOrder?: number[];
+  /** True: the save keeps the checkpoint touched last, even one further back (default: only further along the route). */
+  checkpointLatest?: boolean;
   /** Spritesheets [key, path under assets/, frameWidth, frameHeight]; each gets a `${key}-idle` loop. */
   sheets: [string, string, number, number][];
   images: [string, string][];
@@ -398,7 +400,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     if (this.submergedMs > 1600) { this.respawn("在漲潮通道停留太久，船工將你救回岸上。"); return; }
     this.tideWarning(warning);
     const checkpoint = this.checkpointAt((this.hero.body as Phaser.Physics.Arcade.Body).blocked.down);
-    if (checkpoint && this.routeRank(checkpoint) > this.routeRank(this.spawnX())) {
+    if (checkpoint && checkpoint !== this.spawnX() && (L.checkpointLatest || this.routeRank(checkpoint) > this.routeRank(this.spawnX()))) {
       if (this.challenge) this.runCheckpoint = checkpoint; else { this.progress.checkpoint = checkpoint; this.save(); }
       this.notify("檢查點已更新，失足後會從附近重新出發");
     }
