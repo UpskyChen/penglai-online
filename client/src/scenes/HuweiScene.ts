@@ -613,7 +613,11 @@ export class HuweiScene extends SoloLevelScene {
         if (this.has("delivered")) { this.show("學堂收件處", `四箱裡只有一箱是你的：洋文要是「${RIGHT_LABEL.en}」，漢字要是「${RIGHT_LABEL.zh}」。`); break; }
         this.show("學堂收件處", this.has("docked") ? "書冊箱還在下面。扛上來交給我就好。" : "書冊箱還在船上。先回碼頭幫忙讓船靠岸。");
         break;
-      case "southShip": this.award(id); this.show("下一站：鹿港（約 1900）", "阿汐陪你走下石階，送你到碼頭搭南下的船。\n簽收單背面的號記，指向鹿港的郊商。\n\n鹿港關卡製作中，敬請期待。\n滬尾的任務、書頁與金幣都已保存，可以留下來繼續探索。\n\n船班與航程是遊戲情節。"); break;
+      case "southShip":
+        this.award(id);
+        this.show("下一站：鹿港（約 1900）", "阿汐陪你走下石階，送你到碼頭搭南下的船。\n簽收單背面的號記，指向鹿港的郊商。\n\n滬尾的任務、書頁與金幣都已保存，之後還能回來繼續探索。\n\n船班與航程是遊戲情節。");
+        this.dialogButton("開船前往鹿港", 330, 372, () => { this.feel.clear(); this.scene.start("LukangSolo"); });
+        break;
     }
   }
   private offerChallenge() {
