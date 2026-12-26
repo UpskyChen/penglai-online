@@ -198,6 +198,9 @@ export interface SoloEnemy {
   /** Guardian only: lit zones that stun it, and when it can be stunned again. */
   lights?: () => LightZone[];
   stunNotice?: string;
+  engageNotice?: string;
+  enrageNotice?: string;
+  calmNotice?: string;
   stunUntil: number;
   stunReadyAt: number;
   /** Wisp only: where it drifts when idle, its height limits, and the lamp it wants to blow out. */
@@ -241,6 +244,13 @@ export interface SoloEnemyOptions {
   lights?: () => LightZone[];
   /** Guardian only: the notice shown when a lit zone stuns it (default: the lamplight line). */
   stunNotice?: string;
+  /**
+   * Guardian only: the notices for meeting it and for its high/low swing, for levels where the swing is not the tide.
+   * Default: the tide lines (「喊『跳！』會掀潮浪」, 「漲潮了！」, 「退潮了」).
+   */
+  engageNotice?: string;
+  enrageNotice?: string;
+  calmNotice?: string;
   /** Wisp only: flies between minY and maxY (floor-top units) and drifts to `lure()`; after 2.5 s there it calls `onLure`. */
   minY?: number;
   maxY?: number;
@@ -307,7 +317,7 @@ export class SoloEnemies {
       dir: -1, vx: 0, state: "patrol", stateUntil: 0, hitAt: 0,
       hopY: 0, hopStart: 0, hopEnd: 0, nextActionAt: 0, phase: 1, enraged: false, engaged: false,
       onDefeat: o.onDefeat, onSummon: o.onSummon, route: o.route, routeIndex: 0, arena: o.arena,
-      tint: o.tint, summonNotice: o.summonNotice, lights: o.lights, stunNotice: o.stunNotice, stunUntil: 0, stunReadyAt: 0,
+      tint: o.tint, summonNotice: o.summonNotice, lights: o.lights, stunNotice: o.stunNotice, engageNotice: o.engageNotice, enrageNotice: o.enrageNotice, calmNotice: o.calmNotice, stunUntil: 0, stunReadyAt: 0,
       homeX: body.x, homeY: o.floorY, minY: o.minY ?? o.floorY, maxY: o.maxY ?? o.floorY,
       lure: o.lure, onLure: o.onLure, lureMs: 0, lureWarned: false,
       lowTideOnly: !!o.lowTideOnly, hidden: false, turnAt: 0,
@@ -459,10 +469,10 @@ export class SoloEnemies {
     const dx = hero.x - e.body.x;
     const adx = Math.abs(dx);
     const engaged = sameLevel && hero.x > e.minX - 140 && hero.x < e.maxX + 140;
-    if (engaged && !e.engaged) this.onNotice?.(`${e.name}：閃紅「!」會衝撞，按 L 閃避；喊「跳！」會掀潮浪，跳過去`);
+    if (engaged && !e.engaged) this.onNotice?.(e.engageNotice ?? `${e.name}：閃紅「!」會衝撞，按 L 閃避；喊「跳！」會掀潮浪，跳過去`);
     e.engaged = e.engaged || engaged;
     if (engaged && e.enraged !== highTide) {
-      this.onNotice?.(highTide ? `漲潮了！${e.name}變得更快、更兇` : `退潮了，${e.name}的力量減弱`);
+      this.onNotice?.(highTide ? e.enrageNotice ?? `漲潮了！${e.name}變得更快、更兇` : e.calmNotice ?? `退潮了，${e.name}的力量減弱`);
     }
     e.enraged = highTide;
     if (e.phase === 1 && e.hp <= e.maxHp / 2) {

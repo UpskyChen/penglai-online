@@ -4,6 +4,7 @@ import { GameScene } from "./scenes/GameScene";
 import { AnpingScene } from "./scenes/AnpingScene";
 import { HuweiScene } from "./scenes/HuweiScene";
 import { LukangScene } from "./scenes/LukangScene";
+import { DadaochengScene } from "./scenes/DadaochengScene";
 import { mountAdminDashboard } from "./adminDashboard";
 import "./styles.css";
 
@@ -16,15 +17,16 @@ if (!root) {
 
 /**
  * Online mode runs the multiplayer scene. Otherwise the standalone levels: the first one listed starts,
- * `?level=huwei` jumps to 滬尾 and `?level=lukang` to 鹿港.
+ * `?level=huwei` jumps to 滬尾, `?level=lukang` to 鹿港 and `?level=dadaocheng` to 大稻埕.
  */
 function soloScenes() {
   const params = new URLSearchParams(window.location.search);
   if (params.has("online")) return GameScene;
   const level = params.get("level");
-  if (level === "huwei") return [HuweiScene, AnpingScene, LukangScene];
-  if (level === "lukang") return [LukangScene, AnpingScene, HuweiScene];
-  return [AnpingScene, HuweiScene, LukangScene];
+  if (level === "huwei") return [HuweiScene, AnpingScene, LukangScene, DadaochengScene];
+  if (level === "lukang") return [LukangScene, AnpingScene, HuweiScene, DadaochengScene];
+  if (level === "dadaocheng") return [DadaochengScene, AnpingScene, HuweiScene, LukangScene];
+  return [AnpingScene, HuweiScene, LukangScene, DadaochengScene];
 }
 
 if (new URLSearchParams(window.location.search).has("admin")) {

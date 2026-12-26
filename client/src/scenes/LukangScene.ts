@@ -561,7 +561,8 @@ export class LukangScene extends SoloLevelScene {
       case "desk": this.useDesk(); break;
       case "northShip":
         this.award(id);
-        this.show("下一站：稻江（約 1910）", "阿水的船要北上大稻埕。\n結清票據背面寫著，這筆錢其實是替大稻埕一家茶行先墊的。\n\n稻江關卡製作中，敬請期待。\n鹿港的任務、木印與金幣都已保存，可以留下來繼續探索。\n\n船班與航程是遊戲情節。");
+        this.show("下一站：大稻埕（約 1910）", "阿水的船要北上大稻埕。\n結清票據背面寫著，這筆錢其實是替大稻埕一家茶行先墊的。\n\n鹿港的任務、木印與金幣都已保存，之後也能搭阿水的船回來。\n\n船班與航程是遊戲情節。");
+        this.dialogButton("開船前往大稻埕", 330, 372, () => { this.feel.clear(); this.scene.start("DadaochengSolo"); });
         break;
     }
   }
