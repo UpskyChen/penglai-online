@@ -58,7 +58,7 @@ const spots: SoloSpot[] = [
   { id: "boatman", x: 120, y: on(Y.dock), label: "船工阿水", color: 0x8cdbd0 },
   { id: "axi", x: 700, y: on(Y.dock), label: "測繪生阿汐", color: 0xe7a995 },
   { id: "gauge", x: 860, y: on(Y.dock), label: "河岸潮尺", color: 0xc99b50 },
-  { id: "pier", x: 1030, y: on(Y.dock), label: "卸貨點（叫船）", color: 0xc99b50 },
+  { id: "pier", x: 1030, y: on(Y.dock), label: "卸貨點（漲潮時叫船）", color: 0xc99b50 },
   { id: "lamp0", x: 1250, y: on(Y.dock), label: "航標燈・碼頭", color: 0xeac887 },
   { id: "bookCrate", x: PIER.x, y: PIER.y, label: "書冊箱", color: 0x9fb6c9, after: "docked" },
   { id: "healer", x: 1700, y: on(Y.street), label: "藥房助手阿蘭", color: 0xe7a995 },
@@ -74,6 +74,8 @@ const spots: SoloSpot[] = [
 const LAMP_LURE = [0, 1, 2].map(i => { const s = spots.find(p => p.id === `lamp${i}`)!; return { x: s.x, y: s.y + 5 }; });
 /** Fog over each stretch, thinned by that stretch's lamp. [x, y, width, height] */
 const FOG: [number, number, number, number][] = [[560, 760, 940, 180], [1600, 600, 800, 200], [650, 320, 800, 200]];
+/** A lamp's own wisp only blows the lamp out while the hero is this close, so it never happens off screen. */
+const LURE_RANGE = 700;
 
 /** The waybill: what the right crate says in both languages. Decoys get one line, or the place, wrong. */
 const RIGHT_LABEL = { en: "BOOKS · TAMSUI", zh: "書冊・滬尾" };
@@ -177,7 +179,7 @@ export class HuweiScene extends SoloLevelScene {
     this.fog.forEach((f, i) => f.setAlpha(Phaser.Math.Linear(f.alpha, this.has(`lamp${i}`) ? 0.05 : 0.32, Math.min(delta / 500, 1))));
     this.lampGlow.forEach(g => g.setAlpha(0.75 + Math.sin(time / 260) * 0.2));
     const low = this.tide < this.level.tide.lowMs;
-    if (!this.dialog && this.wasLow && !low && this.has("lamp0") && this.has("lamp1") && this.has("lamp2") && !this.has("called")) this.notify("漲潮了！現在可以到碼頭卸貨點叫船");
+    if (!this.dialog && this.wasLow && !low && this.has("gauge") && this.lampsReady() && !this.has("called")) this.notify("漲潮了！現在可以到碼頭卸貨點叫船");
     this.wasLow = low;
   }
 
@@ -228,6 +230,8 @@ export class HuweiScene extends SoloLevelScene {
     this.add.text((left + right) / 2, floorTop - height - 12, name, { fontFamily: font, fontSize: "16px", color: "#fff0cc", backgroundColor: "#3d2f2a" }).setOrigin(0.5, 1).setDepth(-5);
   }
   protected placeProps() {
+    // Saves from before the lock: three lamps lit right now count as set for good.
+    if (!this.challenge && this.litCount() === 3) this.award("lampsAll");
     for (let i = 0; i < 3; i++) {
       const s = LAMP_LURE[i];
       this.lampGlow[i] = this.add.graphics().setPosition(s.x, s.y - 25).setDepth(6).setBlendMode(Phaser.BlendModes.ADD);
@@ -261,17 +265,31 @@ export class HuweiScene extends SoloLevelScene {
       this.foes.add({ kind: "puppet", name: "霧化木偶", body, hp: 5, minX, maxX, floorY });
     }
     // Each upper lamp has a wisp that blows it out once lit, unless the hero deals with it.
-    this.spawnWisp(2250, Y.street - 80, 2050, 2390, 1);
-    this.spawnWisp(850, Y.upper - 80, 650, 1150, 2);
+    // Each lamp wisp stays gone once beaten (saved), so reloading the page doesn't bring it back.
+    if (this.challenge || !this.has("wisp1")) this.spawnWisp(2250, Y.street - 80, 2050, 2390, 1);
+    if (this.challenge || !this.has("wisp2")) this.spawnWisp(850, Y.upper - 80, 650, 1150, 2);
     if ((this.has("called") && !this.has("boss")) || this.challenge) this.spawnBoss();
   }
-  private spawnWisp(x: number, y: number, minX: number, maxX: number, lampIndex: number) {
+  private spawnWisp(x: number, y: number, minX: number, maxX: number, lampIndex: number, summoned = false) {
     const body = this.art("solo-wisp")
       ? this.add.sprite(x, y, "solo-wisp").setOrigin(0.5, 0.8).setScale(0.7).play("solo-wisp-idle")
       : this.add.rectangle(x, y, 26, 26, 0xffe9a0, 0.8).setStrokeStyle(2, 0xfff6d0);
     this.foes.add({ kind: "wisp", name: "霧燈鬼火", body, hp: 3, minX, maxX, floorY: y, minY: y - 60, maxY: y + 80,
-      lure: () => this.has(`lamp${lampIndex}`) ? LAMP_LURE[lampIndex] : undefined,
-      onLure: () => this.unlight(lampIndex) });
+      lure: () => this.lureTo(lampIndex, summoned),
+      onLure: () => this.unlight(lampIndex),
+      onDefeat: () => { if (!summoned && !this.challenge) this.award(`wisp${lampIndex}`); } });
+  }
+  /**
+   * Where a wisp heads to blow a lamp out, or undefined to leave it alone.
+   * The boss's wisps always go for the dock lamp (that is the fight). A lamp's own wisp gives up once all three lamps
+   * have been lit together, and only tries while the hero is close enough to see it and stop it.
+   */
+  private lureTo(i: number, summoned: boolean) {
+    if (!this.has(`lamp${i}`)) return undefined;
+    const lamp = LAMP_LURE[i];
+    if (summoned) return lamp;
+    if (this.has("lampsAll") || this.challenge) return undefined;
+    return Math.abs(this.hero.x - lamp.x) < LURE_RANGE && Math.abs(this.hero.y - lamp.y) < LURE_RANGE ? lamp : undefined;
   }
   private spawnBoss() {
     const body = this.art("solo-guardian")
@@ -280,7 +298,7 @@ export class HuweiScene extends SoloLevelScene {
     this.foes.add({ kind: "guardian", name: "河口潮眼守衛", body, hp: 29, minX: 1000, maxX: 1480, floorY: Y.dock, tint: 0x8fe8d0,
       lights: (): LightZone[] => this.has("lamp0") ? [{ minX: LAMP_LURE[0].x - 60, maxX: LAMP_LURE[0].x + 60 }] : [],
       summonNotice: "河口潮眼守衛召來霧燈鬼火，牠們要去吹熄碼頭的航標燈！",
-      onSummon: () => { this.spawnWisp(1100, Y.dock - 80, 1000, 1480, 0); this.spawnWisp(1450, Y.dock - 80, 1000, 1480, 0); },
+      onSummon: () => { this.spawnWisp(1100, Y.dock - 80, 1000, 1480, 0, true); this.spawnWisp(1450, Y.dock - 80, 1000, 1480, 0, true); },
       onDefeat: () => {
         if (this.challenge) { this.challengeBossDown = true; this.notify("守衛倒下了！快爬到坡上學堂收件處停錶"); return; }
         this.award("boss", 40);
@@ -293,6 +311,8 @@ export class HuweiScene extends SoloLevelScene {
 
   // ---- Lamps ----
   private litCount() { return [0, 1, 2].filter(i => this.has(`lamp${i}`)).length; }
+  /** All three lamps have been lit together at least once: the ship can be called even if the boss's wisps blow one out later. */
+  private lampsReady() { return this.has("lampsAll") || this.litCount() === 3; }
   private refreshLamps() {
     for (let i = 0; i < 3; i++) {
       const lit = this.has(`lamp${i}`);
@@ -314,7 +334,10 @@ export class HuweiScene extends SoloLevelScene {
     this.award(`lamp${i}`, 10); this.refreshLamps();
     this.feel.audio.playVolumePreview();
     const n = this.litCount();
-    if (n === 3) this.notify(this.has("gauge") ? "三盞航標燈都亮了！等漲潮再到碼頭卸貨點叫船" : "三盞航標燈都亮了！記得回碼頭抄潮尺");
+    if (n === 3) {
+      this.award("lampsAll");
+      this.notify(this.has("gauge") ? "三盞燈都亮了，燈火穩住了！等漲潮到碼頭卸貨點叫船" : "三盞燈都亮了，燈火穩住了！回碼頭抄潮尺");
+    }
     else this.notify(`航標燈亮了（${n}/3）。小心鬼火來吹燈`);
   }
 
@@ -469,7 +492,7 @@ export class HuweiScene extends SoloLevelScene {
   private readGauge() {
     if (!this.has("axi")) { this.show("河岸潮尺", "潮尺上刻著水位。先找旁邊的測繪生阿汐，問問要抄什麼。"); return; }
     if (!this.has("tideIntro")) { this.explainTide(); return; }
-    if (this.has("gauge")) { this.show("河岸潮尺", `你已經抄好潮尺了。\n左上角的潮水條：白色記號走到藍色「水高」那段，就是漲潮。\n漲潮時到碼頭卸貨點叫船。`); return; }
+    if (this.has("gauge")) { this.show("河岸潮尺", `你已經抄好潮尺了，不用再抄。\n左上角的潮水條：白色記號走到藍色「水高」那段，就是漲潮。\n漲潮時走到右邊的「卸貨點」按 E 叫船。`); return; }
     const rising = Phaser.Math.Between(0, 1) === 1;
     const start = rising ? Phaser.Math.Between(1, 3) : Phaser.Math.Between(4, 6);
     const levels = [0, 1, 2].map(i => start + (rising ? i : -i));
@@ -506,7 +529,7 @@ export class HuweiScene extends SoloLevelScene {
   }
   private readDone() {
     this.award("gauge", 20);
-    this.show("阿汐｜潮水看懂了", `你看懂潮尺了！船要等高潮才靠得了碼頭。\n可是河霧太濃，三盞航標燈都熄了：碼頭這盞、河岸街屋那盞、坡上石階那盞。\n燈不亮，船看不到碼頭在哪裡。\n\n先把三盞燈點亮，再等漲潮到卸貨點叫船。\n（已點亮 ${this.litCount()}/3）`);
+    this.show("阿汐｜潮水看懂了", `你看懂潮尺了！船要等高潮才靠得了碼頭。\n可是河霧太濃，三盞航標燈都熄了：碼頭這盞、河岸街屋那盞、坡上石階那盞。\n燈不亮，船看不到碼頭在哪裡。\n\n${this.lampsReady() ? "三盞燈你已經點亮了！等漲潮，到右邊的卸貨點叫船。" : `先把三盞燈點亮，再等漲潮到卸貨點叫船。\n（已點亮 ${this.litCount()}/3）`}`);
   }
 
   // ---- Story, HUD and notes ----
@@ -552,8 +575,8 @@ export class HuweiScene extends SoloLevelScene {
     if (!this.has("axi")) return "沿著碼頭往右，找收件人阿汐";
     if (!this.has("gauge")) return "到阿汐旁的潮尺抄刻度，看水正在漲還是退";
     const lit = this.litCount();
-    if (lit < 3) return `點亮三盞航標燈（${lit}/3）：碼頭、河岸街屋、坡上石階`;
-    if (!this.has("called")) return this.tide < this.level.tide.lowMs ? "等潮水條走到藍色「水高」，再到碼頭卸貨點叫船" : "漲潮了！到碼頭卸貨點叫船";
+    if (!this.lampsReady()) return `點亮三盞航標燈（${lit}/3）：碼頭、河岸街屋、坡上石階`;
+    if (!this.has("called")) return this.tide < this.level.tide.lowMs ? "等潮水條走到藍色「水高」，再到碼頭卸貨點按 E 叫船" : "漲潮了！到碼頭卸貨點（潮尺右邊）按 E 叫船";
     if (!this.has("boss")) return "把河口潮眼守衛引進碼頭航標燈的光裡，趁牠暈眩猛攻";
     if (!this.has("delivered")) return this.carrying ? "扛著書冊箱爬上石階，送到坡上學堂收件處" : `扛起書冊箱（${this.ui("E", "互動")}），送上坡到學堂收件處`;
     if (!this.has("matched")) return `找出洋文和漢字都對得上的那箱（${this.ui("Q", "筆記")} 看貨單）`;
@@ -576,15 +599,15 @@ export class HuweiScene extends SoloLevelScene {
           break;
         }
         this.show("測繪生阿汐", !this.has("gauge") ? "潮尺就在我右手邊，對它按一下就能抄刻度。"
-          : this.litCount() < 3 ? `還有航標燈沒亮（${this.litCount()}/3）。碼頭這盞往右走就到；街屋那盞在醫館再過去；石階那盞要一路爬上坡。`
-            : !this.has("called") ? "燈都亮了！等左上角潮水條走到藍色「水高」，到卸貨點叫船。"
+          : !this.lampsReady() ? `還有航標燈沒亮（${this.litCount()}/3）。碼頭這盞往右走就到；街屋那盞在醫館再過去；石階那盞要一路爬上坡。`
+            : !this.has("called") ? "燈都亮了！等左上角潮水條走到藍色「水高」，到我右邊潮尺再過去的卸貨點叫船。"
               : "碼頭上的怪影是河霧凝成的。把它引到航標燈的光裡，它會被照得睜不開眼！");
         break;
       case "gauge": this.readGauge(); break;
       case "pier":
         if (this.has("docked")) { this.show("卸貨點", this.has("delivered") ? "書冊箱已經送到學堂了。" : "書冊箱已經卸下來了，扛起來送上坡吧。"); break; }
-        if (!this.has("gauge")) { this.show("卸貨點", "先跟阿汐確認潮水，再決定什麼時候叫船。"); break; }
-        if (this.litCount() < 3) { this.show("卸貨點", `航標燈還沒全亮，船在霧裡看不到碼頭（已點亮 ${this.litCount()}/3）。`); break; }
+        if (!this.has("gauge")) { this.show("卸貨點", "還不知道潮水什麼時候夠高。\n先到左邊的河岸潮尺抄刻度：看水正在漲還是退，答對兩題就好。"); break; }
+        if (!this.lampsReady()) { this.show("卸貨點", `航標燈還沒全亮，船在霧裡看不到碼頭（已點亮 ${this.litCount()}/3）。\n熄掉的燈再點一次；燈旁的鬼火打倒後就不會再回來。`); break; }
         if (this.has("called")) { this.show("卸貨點", "先擊退碼頭上的河口潮眼守衛，船才敢靠岸。"); break; }
         if (this.tide < this.level.tide.lowMs) { this.show("還在退潮", `水太淺，船一靠近就會擱淺在沙洲上。\n等左上角的潮水條走到藍色「水高」（還要約 ${this.tideSecondsLeft(true)} 秒）再來叫船。`); break; }
         this.award("called"); this.spawnBoss(); this.cameras.main.shake(200, 0.008);
