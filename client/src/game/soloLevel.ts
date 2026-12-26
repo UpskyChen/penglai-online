@@ -17,7 +17,11 @@ export interface SoloProgress { version: 1; flags: string[]; gold: number; check
 /** `after`: the spot stays hidden until that flag is earned. */
 export interface SoloSpot { id: string; x: number; y: number; label: string; color: number; after?: string; hideLabel?: boolean }
 /** Pixel art reused from the multiplayer build (p8/p9). `feet` is the art's bottom row as a share of the frame. */
-export interface SoloSpotArt { key: string; height: number; feet: number; anim?: boolean }
+export interface SoloSpotArt {
+  key: string; height: number; feet: number; anim?: boolean;
+  /** Optional tint, so art borrowed from another level reads as someone else (default: none, art as drawn). */
+  tint?: number;
+}
 
 export const SOLO_RANKS = ["S", "A", "B"] as const;
 export type SoloRank = typeof SOLO_RANKS[number];
@@ -194,6 +198,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
       if (a && marker instanceof Phaser.GameObjects.Sprite) {
         marker.setScale(a.height / marker.height);
         if (a.anim) marker.play(`${a.key}-idle`);
+        if (a.tint !== undefined) marker.setTint(a.tint);
       }
       this.markers.set(s.id, marker);
       this.labels.set(s.id, this.add.text(s.x, Math.min(s.y - 43, marker.getTopCenter().y! - 14), s.label, { fontFamily: soloFont, fontSize: "16px", color: "#fff0cc", backgroundColor: "#16332e" }).setOrigin(0.5));
