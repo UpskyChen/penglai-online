@@ -72,6 +72,7 @@ const RANK_LIMITS = { story: { S: [360, 3], A: [600, 8] }, challenge: { S: [100,
 
 const ANPING: SoloLevelConfig = {
   sceneKey: "AnpingSolo",
+  urlLevel: "anping",
   saveKey: "penglai-anping-solo-v1",
   width: 2800,
   height: 720,
@@ -84,7 +85,6 @@ const ANPING: SoloLevelConfig = {
   tags: TAGS,
   tide: { period: TIDE_PERIOD, lowMs: LOW_TIDE_MS, lowY: 660, highY: 552 },
   rankLimits: RANK_LIMITS,
-  idlePrompt: "探索高架倉棧與潮間通道",
   keyHint: "A/D 移動 · W/空白 跳躍 · E 互動 · K 攻擊（連按三下重擊）· J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音"
 };
 

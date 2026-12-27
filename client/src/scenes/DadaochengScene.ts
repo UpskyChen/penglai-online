@@ -106,6 +106,7 @@ const RANK_LIMITS = { story: { S: [600, 3], A: [960, 8] }, challenge: { S: [160,
 
 const DADAOCHENG: SoloLevelConfig = {
   sceneKey: "DadaochengSolo",
+  urlLevel: "dadaocheng",
   saveKey: "penglai-dadaocheng-solo-v1",
   width: 3000,
   height: 720,
@@ -120,7 +121,6 @@ const DADAOCHENG: SoloLevelConfig = {
   // The fire: steady for 18 s, hot for 12 s. The water is kept off the map (no createWater), so nothing floods.
   tide: { period: 30000, lowMs: 18000, lowY: 900, highY: 900 },
   rankLimits: RANK_LIMITS,
-  idlePrompt: "沿著河岸往右，茶行在街尾",
   keyHint: "A/D 移動 · W/空白 跳躍 · E 互動／扛放茶箱 · K 攻擊 · J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音"
 };
 
@@ -177,7 +177,8 @@ export class DadaochengScene extends SoloLevelScene {
   private steady() { return this.tide < this.level.tide.lowMs; }
   private drawFireBar() {
     if (!this.fireBar) return;
-    const show = this.has("fireTip") && !this.dialog;
+    // Only while there is tea to roast: after that (and in the timed run, where it's roasted already) the bar is noise.
+    const show = this.has("fireTip") && !this.has("roasted") && !this.challenge && !this.dialog;
     this.fireBar.setVisible(show); this.fireBarText.forEach(t => t.setVisible(show));
     if (!show) return;
     const { period, lowMs } = this.level.tide;
@@ -519,6 +520,7 @@ export class DadaochengScene extends SoloLevelScene {
     const clock = this.challenge ? `   ⏱ ${(this.runMs / 1000).toFixed(1)} 秒` : "";
     const secs = this.tideSecondsLeft(low);
     const fire = !this.has("fireTip") ? "茶行今天趕工，整條街都是茶香"
+      : this.has("roasted") || this.challenge ? "茶焙好了，焙間的火不用再看"
       : warning ? `⚠ ${secs} 秒後火旺：先別翻茶` : low ? `火穩：可以翻茶（剩 ${secs} 秒）` : `火旺：手會燙，先等（${secs} 秒後火穩）`;
     return `大稻埕${this.challenge ? "・計時挑戰" : ""}   體力 ${this.hp}/100   金幣 ${this.progress.gold}   茶樣罐 ${this.tagCount()}/5   揀茶 ${this.sortedCount()}/6   焙籠 ${this.roastedCount()}/3   茶箱 ${this.delivered()}/2${clock}\n${fire}\n${this.objective()}   ｜${this.storageMessage}`;
   }

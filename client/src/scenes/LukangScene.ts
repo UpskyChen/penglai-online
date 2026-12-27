@@ -88,6 +88,7 @@ const PAGES = {
 
 const LUKANG: SoloLevelConfig = {
   sceneKey: "LukangSolo",
+  urlLevel: "lukang",
   saveKey: "penglai-lukang-solo-v1",
   width: 3200,
   height: 720,
@@ -102,7 +103,6 @@ const LUKANG: SoloLevelConfig = {
   tags: SEALS,
   tide: { period: 36000, lowMs: 24000, lowY: 690, highY: 550 },
   rankLimits: RANK_LIMITS,
-  idlePrompt: "沿著木板路往右，商棧在街尾",
   keyHint: "A/D 移動 · W/空白 跳躍 · E 互動 · K 攻擊 · J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音"
 };
 
@@ -279,6 +279,8 @@ export class LukangScene extends SoloLevelScene {
     if (s.id.startsWith("sack") && this.has("sacks") && this.has(`tied${s.id.slice(4)}`)) return false;
     return super.shown(s);
   }
+  /** At high tide the mudflat is under water: no prompt on the sacks. */
+  protected promptReady(s: SoloSpot) { return !(s.id.startsWith("sack") && this.tide >= this.level.tide.lowMs); }
 
   // ---- Marks ----
   /** One small number picked once per save, kept as a flag such as `mark2`. */
@@ -298,6 +300,7 @@ export class LukangScene extends SoloLevelScene {
     if (this.has("sacks")) { this.show("米包", "陳家的三包米已經搬進商棧了。"); return; }
     if (!this.has("compared")) { this.show("泥灘上的米包", "幾包米泡在泥灘上，麻袋上各蓋著不同的紅色號記。\n不知道是誰家的。先去商棧，把帳弄清楚。"); return; }
     if (this.has(`tied${i}`)) { this.notify("這包已經綁上紅繩了"); return; }
+    if (this.tide >= this.level.tide.lowMs) { this.notify("水太深，等退潮再來綁"); return; }
     const chen = this.chenMark();
     const m = this.markOf(i);
     if (m !== chen) {

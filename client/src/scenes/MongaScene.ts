@@ -143,6 +143,7 @@ const STEPS: SoloStep[] = [
 
 const MONGA: SoloLevelConfig = {
   sceneKey: "MongaSolo",
+  urlLevel: "monga",
   saveKey: "penglai-monga-solo-v1",
   width: 3000,
   height: 720,
@@ -158,7 +159,6 @@ const MONGA: SoloLevelConfig = {
   tide: { period: 36000, lowMs: 24000, lowY: 690, highY: 550 },
   rankLimits: RANK_LIMITS,
   steps: STEPS,
-  idlePrompt: "沿著河岸往右，木料行在碼頭邊",
   keyHint: "A/D 移動 · W/空白 跳躍 · E 互動／扛放木料 · K 攻擊 · J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音"
 };
 

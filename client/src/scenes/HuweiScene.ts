@@ -52,7 +52,8 @@ const Y = { sand: 1000, dock: 900, step1: 830, street: 760, step2: 690, stairs: 
 /** A spot stands 40 px above the floor top it sits on. */
 const on = (floorTop: number) => floorTop - 40;
 const PIER = { x: 1140, y: on(Y.dock) };
-const CRATE_XS = [1760, 1840, 1920, 2000];
+/** 110 px apart so each label board (100 px) has room; the en line was wider than the old 80 px gap. */
+const CRATE_XS = [1700, 1810, 1920, 2030];
 const LAMP_NAMES = ["碼頭", "河岸街屋", "坡上石階"];
 const spots: SoloSpot[] = [
   { id: "boatman", x: 120, y: on(Y.dock), label: "船工阿水", color: 0x8cdbd0 },
@@ -91,6 +92,7 @@ const RANK_LIMITS = { story: { S: [540, 3], A: [900, 8] }, challenge: { S: [120,
 
 const HUWEI: SoloLevelConfig = {
   sceneKey: "HuweiSolo",
+  urlLevel: "huwei",
   saveKey: "penglai-huwei-solo-v1",
   width: 2400,
   height: 1100,
@@ -105,7 +107,6 @@ const HUWEI: SoloLevelConfig = {
   tags: PAGES,
   tide: { period: 36000, lowMs: 24000, lowY: 1040, highY: 960 },
   rankLimits: RANK_LIMITS,
-  idlePrompt: "沿河岸往上爬，坡上是學堂",
   keyHint: "A/D 移動 · W/空白 跳躍 · E 互動／扛放箱子 · K 攻擊 · J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音"
 };
 
@@ -349,6 +350,8 @@ export class HuweiScene extends SoloLevelScene {
   protected onDodge() { if (this.carrying) this.dropCrate("閃避時把書冊箱放下了"); }
   protected onHurt() { if (this.carrying) this.dropCrate("被打到了，書冊箱掉在地上"); }
   protected interactIdle() { if (this.carrying) this.dropCrate(); }
+  /** Once the boat is called, the pier is just where the cargo lands. */
+  protected spotLabel(s: SoloSpot) { return s.id === "pier" && this.has("called") ? "卸貨點" : s.label; }
   protected shown(s: SoloSpot) {
     if (s.id === "bookCrate" && (this.carrying || this.has("delivered"))) return false;
     if (s.id === "axi" && this.has("docked")) return false;
@@ -421,7 +424,7 @@ export class HuweiScene extends SoloLevelScene {
     CRATE_XS.forEach((x, i) => {
       const { en, zh } = this.labelOf(i);
       const top = on(Y.school) - 34;
-      const board = this.add.rectangle(x, top, 76, 34, 0xf0dfb4).setStrokeStyle(2, 0x5a4630);
+      const board = this.add.rectangle(x, top, 100, 34, 0xf0dfb4).setStrokeStyle(2, 0x5a4630);
       const t1 = this.add.text(x, top - 8, en, { fontFamily: font, fontSize: "11px", color: "#2c3a5a" }).setOrigin(0.5);
       const t2 = this.add.text(x, top + 8, zh, { fontFamily: font, fontSize: "12px", color: "#5a2a1a" }).setOrigin(0.5);
       this.labelBoards!.add([board, t1, t2]);

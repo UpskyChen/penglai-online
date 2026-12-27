@@ -484,7 +484,8 @@ export class SoloEnemies {
     }
     const pace = (e.phase === 2 ? 0.7 : 1) * (e.enraged ? 0.75 : 1);
     if (time < e.stunUntil) return 0;
-    if (e.lights && time >= e.stunReadyAt && e.lights().some(z => e.body.x >= z.minX && e.body.x <= z.maxX)) {
+    // Only while the hero is in the arena: off screen it would stun itself on its patrol and announce it to nobody.
+    if (engaged && e.lights && time >= e.stunReadyAt && e.lights().some(z => e.body.x >= z.minX && e.body.x <= z.maxX)) {
       // Lured into lamplight: dazed, open to hits (double damage in strike), and immune to light for a while after.
       e.stunUntil = time + STUN_MS; e.stunReadyAt = e.stunUntil + STUN_COOLDOWN_MS;
       e.state = "recover"; e.stateUntil = e.stunUntil; e.pending = undefined;
