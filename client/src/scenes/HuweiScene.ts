@@ -197,7 +197,8 @@ export class HuweiScene extends SoloLevelScene {
     this.add.rectangle(1200, 1050, 2400, 100, 0x205b66, 0.6).setDepth(-9);
     this.facade(1640, 1820, Y.street, 110, 0xd8d0bd, "河岸醫館");
     this.facade(2140, 2400, Y.school, 130, 0x9a4a3a, "新學學堂");
-    this.add.text(30, 640, "滬尾・河口的書冊箱", { fontFamily: font, fontSize: "34px", color: "#f2d5a0", stroke: "#102a2e", strokeThickness: 5 });
+    // Shown as a fading banner (it used to be painted on the map, under the HUD).
+    this.showTitle("滬尾・河口的書冊箱");
     this.add.text(32, 690, "1882 年｜河港、學堂與醫館", { fontFamily: font, fontSize: "18px", color: "#bad6cd", stroke: "#102a2e", strokeThickness: 4 });
     const sand = "huwei-sand"; // No sand tile yet: a plain brown strip.
     this.floor(0, 260, Y.dock, "solo-floor-dock");
@@ -305,7 +306,7 @@ export class HuweiScene extends SoloLevelScene {
         this.award("boss", 40);
         this.time.delayedCall(450, () => {
           this.award("docked");
-          this.show("船靠岸了", `守衛一散，大水把船推進河口，靠上了碼頭。\n船工把書冊箱卸在卸貨點旁。\n\n扛起書冊箱，爬上石階送到坡上學堂收件處。\n扛著箱子走得慢、跳得低、不能攻擊；遇到敵人先${this.ui("按 E", "按「互動」")}放下。\n被打到或閃避，箱子也會掉在地上。`);
+          this.show("船靠岸了", `守衛一散，大水把船推進河口，靠上了碼頭。\n船工把書冊箱卸在卸貨點旁。\n\n扛起書冊箱，爬上石階送到坡上學堂收件處。\n扛著箱子走得慢、跳得低、不能攻擊；遇到敵人先${this.ui("按 E ", "按「互動」")}放下。\n被打到或閃避，箱子也會掉在地上。`);
         });
       } });
   }
@@ -432,7 +433,7 @@ export class HuweiScene extends SoloLevelScene {
   }
   private checkCrate(i: number) {
     if (this.has("matched")) { this.show("貨箱已核對", "書冊箱已經交給學堂了。"); return; }
-    if (this.openedCrates.has(i)) { this.notify(`看過這箱了。${this.ui("按 Q", "點「筆記」")}再對照一次貨單`); return; }
+    if (this.openedCrates.has(i)) { this.notify(`看過這箱了。${this.ui("按 Q ", "點「筆記」")}再對照一次貨單`); return; }
     const label = this.labelOf(i);
     if (label.why) {
       this.openedCrates.add(i);
@@ -540,7 +541,7 @@ export class HuweiScene extends SoloLevelScene {
     if (this.challenge) { this.notify("計時挑戰開始！擊退碼頭的守衛，再爬上坡到學堂收件處停錶"); return; }
     if (!this.has("intro")) {
       this.award("intro");
-      this.show("滬尾（1882）・河口的書冊箱", `你帶著安平誤卸的藥品書冊箱北上，船卻停在河口外：\n退潮露出沙洲，船靠不了碼頭。\n先下船沿著碼頭，找坡上學堂的收件人阿汐。\n\n這一關要往上爬：沙洲、碼頭、河岸街屋、石階，最上面是學堂。\n地圖各處散落著 5 張書頁，找找看。\n年代背景取材自史料；角色、貨單事件、河霧怪物與機關為虛構。\n\n${this.ui("按 E 或 Esc 關閉", "點一下畫面關閉")}。進度會自動儲存在這個瀏覽器。`);
+      this.show("滬尾（1882）・河口的書冊箱", `你帶著安平誤卸的藥品書冊箱北上，船卻停在河口外：\n退潮露出沙洲，船靠不了碼頭。\n先下船沿著碼頭，找坡上學堂的收件人阿汐。\n\n這一關要往上爬：沙洲、碼頭、河岸街屋、石階，最上面是學堂。\n地圖各處散落著 5 張書頁，找找看。\n年代背景取材自史料；角色、貨單事件、河霧怪物與機關為虛構。\n\n這是單機網頁版：進度會自動儲存在這個瀏覽器，${this.ui("按 Q 開筆記", "點「筆記」")}可以備份存檔。`);
     }
   }
   protected hudText(low: boolean, warning: boolean) {
@@ -633,7 +634,7 @@ export class HuweiScene extends SoloLevelScene {
         if (this.has("signed")) { this.offerChallenge(); break; }
         if (this.carrying) {
           this.carrying = false; this.award("delivered", 20); this.drawLabelBoards();
-          this.show("阿汐｜箱子送到了", `你把書冊箱放下來。可是收件處還堆著三箱同一班船來的貨，\n河霧把收件條弄得濕濕糊糊，四箱看起來都一樣。\n\n貨單寫著「${RIGHT_LABEL.en}」和「${RIGHT_LABEL.zh}」。\n找出洋文和漢字兩欄都對得上的那一箱，阿汐才能簽收。\n開錯箱會鑽出河霧凝膠。${this.ui("按 Q", "點「筆記」")}隨時可以再看貨單。`);
+          this.show("阿汐｜箱子送到了", `你把書冊箱放下來。可是收件處還堆著三箱同一班船來的貨，\n河霧把收件條弄得濕濕糊糊，四箱看起來都一樣。\n\n貨單寫著「${RIGHT_LABEL.en}」和「${RIGHT_LABEL.zh}」。\n找出洋文和漢字兩欄都對得上的那一箱，阿汐才能簽收。\n開錯箱會鑽出河霧凝膠。${this.ui("按 Q ", "點「筆記」")}隨時可以再看貨單。`);
           break;
         }
         if (this.has("delivered")) { this.show("學堂收件處", `四箱裡只有一箱是你的：洋文要是「${RIGHT_LABEL.en}」，漢字要是「${RIGHT_LABEL.zh}」。`); break; }
