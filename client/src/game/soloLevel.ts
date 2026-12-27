@@ -23,6 +23,12 @@ export interface SoloSpotArt {
   tint?: number;
 }
 
+/**
+ * One step of a level's main line, for the optional step list.
+ * `flag` is the save flag that marks it done; `label` is the short line in the list; `hint` is the HUD's next-step line.
+ */
+export interface SoloStep { flag: string; label: string; hint: string }
+
 export const SOLO_RANKS = ["S", "A", "B"] as const;
 export type SoloRank = typeof SOLO_RANKS[number];
 /** [max seconds, max hits] for S and A. */
@@ -52,6 +58,12 @@ export interface SoloLevelConfig {
   tags: [number, number][];
   tide: { period: number; lowMs: number; lowY: number; highY: number };
   rankLimits: { story: SoloRankLimits; challenge: SoloRankLimits };
+  /**
+   * Optional step list (default: none, and nothing changes on screen). When given, a small panel under the HUD
+   * always shows the main line with done steps ticked and the next one marked, and `nextStep()` / `stepList()`
+   * give the HUD and the notes their wording from the same list. Steps go done in order: flags only ever get added.
+   */
+  steps?: SoloStep[];
   /** Prompt shown when no spot is near. */
   idlePrompt: string;
   keyHint: string;
@@ -104,6 +116,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected notice!: Phaser.GameObjects.Text;
   protected noticeUntil = 0;
   protected keyHint!: Phaser.GameObjects.Text;
+  /** The step list panel; only made when the level gives `steps`. */
+  protected stepPanel?: Phaser.GameObjects.Text;
   protected touch!: TouchControls;
   /** This frame's touch taps (empty on desktop). */
   protected taps = new Set<TouchAction>();
@@ -157,7 +171,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     this.comboStep = 0; this.comboAt = 0; this.swingUntil = 0; this.dodgeUntil = 0; this.dodgeReadyAt = 0;
     this.knockedUntil = 0; this.ghostAt = 0; this.chainHits = 0; this.chainAt = 0;
     this.tide = 0; this.tideClock = 0; this.waterY = this.level.tide.lowY; this.submergedMs = 0; this.noticeUntil = 0;
-    this.dialog = undefined; this.dialogConfirm = undefined;
+    this.dialog = undefined; this.dialogConfirm = undefined; this.stepPanel = undefined;
     this.labels.clear(); this.markers.clear(); this.tagArt.clear();
   }
 
@@ -219,6 +233,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     this.prompt = this.add.text(480, 493, "", { fontFamily: soloFont, fontSize: "18px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(30);
     this.comboText = this.add.text(940, 70, "", { fontFamily: soloFont, fontSize: "30px", color: "#ffd36d", stroke: "#102a2e", strokeThickness: 5 }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(30);
     this.notice = this.add.text(480, 100, "", { fontFamily: soloFont, fontSize: "20px", color: "#ffe6a8", backgroundColor: "#102a2e", padding: { x: 14, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(40).setVisible(false);
+    if (L.steps) this.stepPanel = this.add.text(18, 0, "", { fontFamily: soloFont, fontSize: "14px", color: "#e2eadd", backgroundColor: "rgba(16, 42, 46, 0.85)", padding: { x: 10, y: 6 }, lineSpacing: 3 }).setScrollFactor(0).setDepth(30);
     this.keyHint = this.add.text(18, 463, L.keyHint, { fontFamily: soloFont, fontSize: "14px", color: "#bad6cd" }).setScrollFactor(0).setDepth(30);
     this.updateLabels();
     this.input.keyboard!.on("keydown-ESC", () => this.closeDialog());
@@ -308,6 +323,28 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     b.on("pointerdown", action);
     this.addToDialog(b);
     this.dialogConfirm = action;
+  }
+  // ---- Step list (only for levels that give `steps`) ----
+  /** The first step not yet done, or undefined when all are done (or the level has no steps). */
+  protected currentStep() { return this.level.steps?.find(s => !this.has(s.flag)); }
+  /** The HUD line for a step. Levels may override it to add counts or the tide. */
+  protected stepHint(step: SoloStep) { return step.hint; }
+  /** The list line for a step. Levels may override it to add counts. */
+  protected stepLabel(step: SoloStep) { return step.label; }
+  /** The next step's HUD line, or "" when every step is done. */
+  protected nextStep() { const s = this.currentStep(); return s ? this.stepHint(s) : ""; }
+  /** Every step on its own line: ✓ done, ▶ next, ・ later. For the notes and the panel. */
+  protected stepList() {
+    const next = this.currentStep();
+    return (this.level.steps ?? []).map(s => `${this.has(s.flag) ? "✓" : s === next ? "▶" : "・"} ${this.stepLabel(s)}`).join("\n");
+  }
+  private drawStepPanel() {
+    const steps = this.level.steps;
+    if (!this.stepPanel || !steps) return;
+    this.stepPanel.setVisible(!this.challenge);
+    if (this.challenge) return;
+    const done = steps.filter(s => this.has(s.flag)).length;
+    this.stepPanel.setText(`步驟 ${done}/${steps.length}\n${this.stepList()}`).setY(this.hud.getBottomLeft().y! + 8);
   }
   protected tagCount() { return this.level.tags.filter((_, i) => this.has(`tag${i}`)).length; }
   protected bestRank(prefix: string): SoloRank | undefined { return SOLO_RANKS.find(r => this.has(`${prefix}${r}`)); }
@@ -419,6 +456,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     if (Phaser.Input.Keyboard.JustDown(this.keys.Q) || this.taps.has("notes")) this.showNotes();
     if (this.fight(time, delta, !low)) return;
     this.hud.setText(this.hudText(low, warning));
+    this.drawStepPanel();
     this.syncHeroArt(time);
   }
 
