@@ -144,6 +144,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected taps = new Set<TouchAction>();
   /** A tap outside the dialog's own buttons closes it on the next update, like E. */
   protected tapClose = false;
+  /** Set by a dialog link's tap, so the same tap is not read as a tap outside the (new) dialog. */
+  private linkTapped = false;
   private readonly unlockAudio = () => this.feel.audio.unlock();
 
   constructor(level: SoloLevelConfig) {
@@ -274,6 +276,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
       this.prompt.setFontSize(22).setY(512);
     });
     this.input.on("pointerdown", (_p: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
+      // A dialog link may already have swapped in a new dialog during this tap; that tap must not close it.
+      if (this.linkTapped) { this.linkTapped = false; return; }
       if (this.touch.enabled && this.dialog && !over.some(o => this.dialog!.exists(o))) this.tapClose = true;
     });
     // First touch unlocks sound on phones (iOS stays silent otherwise). Desktop mouse and keys are untouched.
@@ -402,7 +406,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   /** A tappable button in the open dialog that F does not press (for dialogs with several actions). */
   private dialogLink(text: string, x: number, y: number, size: number, action: () => void) {
     const b = this.add.text(x, y, `[ ${text} ]`, { fontFamily: soloFont, fontSize: `${size}px`, color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 14, y: 9 } }).setInteractive({ useHandCursor: true });
-    b.on("pointerdown", action);
+    b.on("pointerdown", () => { this.linkTapped = true; action(); });
     this.addToDialog(b);
     return b;
   }
