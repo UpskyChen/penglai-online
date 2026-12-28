@@ -1,6 +1,7 @@
 import Phaser from "phaser";
-import { SoloLevelScene, soloFont as font, type SoloLevelConfig, type SoloSpot, type SoloSpotArt, type SoloStep } from "../game/soloLevel";
+import { SoloLevelScene, soloFont as font, soloShipArt, type SoloLevelConfig, type SoloSpot, type SoloSpotArt, type SoloStep } from "../game/soloLevel";
 import type { LightZone } from "../game/soloCombat";
+import { MONGA_BOSS_ART } from "../game/p11Art";
 
 /**
  * 艋舺（約 1915）: level 5 of the standalone game. 大稻埕's tea house ran out of boards for its tea chests,
@@ -25,7 +26,6 @@ const sheets: [string, string, number, number][] = [
   ["solo-npc-atu", "p8/npcs/archive_curator_idle.png", 80, 80],
   ["solo-npc-ayue", "p8/npcs/lighthouse_apprentice_idle.png", 80, 80],
   ["solo-npc-healer", "p8/npcs/herbalist_lin_idle.png", 80, 80],
-  ["monga-guardian", "p8/monsters/archive_guardian_idle.png", 128, 96],
   ["monga-drifter", "p8/monsters/archive_drifter_idle.png", 80, 64],
   ["monga-ink", "p8/monsters/ink_sprite_idle.png", 64, 64],
   ["solo-rat", "p8/monsters/granary_rat_idle.png", 64, 48],
@@ -123,7 +123,8 @@ const spotArt: Record<string, SoloSpotArt> = {
   pile2: pileArt(0xb89070),
   raft: { key: "solo-cargo-crates", height: 40, feet: 0.96, tint: 0xa08060 },
   timber: { key: "solo-timber", height: 34, feet: 0.95, tint: 0xe0c090 },
-  letter: { key: "solo-seal", height: 30, feet: 0.95 }
+  letter: { key: "solo-seal", height: 30, feet: 0.95 },
+  upShip: soloShipArt
 };
 /** Three seals: in the timber shed, on the sand under the bank, on the ledge under the bridge. Hero-centre heights. */
 const SEALS: [number, number][] = [[920, Y.ground - 22], [1340, Y.sand - 22], [1895, Y.step - 22]];
@@ -152,6 +153,7 @@ const MONGA: SoloLevelConfig = {
   checkpointY: { 130: Y.ground - 60, 560: Y.ground - 60, 1120: Y.ground - 60, [BRIDGE_CP]: Y.ground - 60, 2560: Y.ground - 60 },
   sheets,
   images,
+  bosses: [MONGA_BOSS_ART],
   spots,
   spotArt,
   tags: SEALS,
@@ -351,11 +353,10 @@ export class MongaScene extends SoloLevelScene {
     this.foes.add({ kind: "wisp", name: "墨點", body, hp: 3, minX: x - 140, maxX: x + 140, floorY: y, minY: y - 70, maxY: y });
   }
   private spawnBoss() {
-    const body = this.art("monga-guardian")
-      ? this.add.sprite(2420, Y.ground, "monga-guardian").setOrigin(0.5, 0.96).setScale(0.75).play("monga-guardian-idle")
-      : this.add.rectangle(2420, Y.ground, 64, 60, 0x6a5a4a).setStrokeStyle(3, 0xe0c090);
+    const art = this.bossArt(MONGA_BOSS_ART, 2420, Y.ground);
+    const body = art?.body ?? this.add.rectangle(2420, Y.ground, 64, 60, 0x6a5a4a).setStrokeStyle(3, 0xe0c090);
     const name = "漂木怪";
-    this.foes.add({ kind: "guardian", name, body, hp: 34, minX: 1975, maxX: 2490, floorY: Y.ground, facesLeft: true,
+    this.foes.add({ kind: "guardian", name, body, hp: 34, minX: 1975, maxX: 2490, floorY: Y.ground, ...art?.fit,
       lights: () => ROPES,
       engageNotice: `${name}：閃紅「!」會衝撞，按 L 閃避；喊「跳！」會掀起浪頭，跳過去`,
       enrageNotice: `河水漲上來了，${name}變兇了！`,

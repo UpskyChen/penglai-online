@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { TouchControls, type TouchAction } from "./touchControls";
-import { createSoloCombatAnims, playHeroPose, preloadSoloCombat, SoloCombatFeel, SoloEnemies, type HeroPose } from "./soloCombat";
+import { bossPoses, createBossArtAnims, createSoloCombatAnims, playHeroPose, preloadBossArt, preloadSoloCombat, SoloCombatFeel, SoloEnemies, type HeroPose, type SoloBossArt, type SoloEnemyPoses } from "./soloCombat";
 import { clearSoloSaves, exportSoloSaves, importSoloSaves, parseSoloSaves } from "./soloSaveCode";
 
 /**
@@ -22,7 +22,13 @@ export interface SoloSpotArt {
   key: string; height: number; feet: number; anim?: boolean;
   /** Optional tint, so art borrowed from another level reads as someone else (default: none, art as drawn). */
   tint?: number;
+  /** Optional draw depth (default 0). Large props such as the sailboat sit behind the spots' name tags and the enemies. */
+  depth?: number;
 }
+
+/** P11 ship art for every level's 船班 spot: 192×144, keel on row 140, shown at scale 1 behind tags and enemies. */
+export const SOLO_SAILBOAT: [string, string] = ["p11-sailboat", "p11/props/sailboat.png"];
+export const soloShipArt: SoloSpotArt = { key: SOLO_SAILBOAT[0], height: 144, feet: 140 / 144, depth: -2 };
 
 /**
  * One step of a level's main line, for the optional step list.
@@ -58,6 +64,8 @@ export interface SoloLevelConfig {
   /** Spritesheets [key, path under assets/, frameWidth, frameHeight]; each gets a `${key}-idle` loop. */
   sheets: [string, string, number, number][];
   images: [string, string][];
+  /** P11 boss sheets (idle, attack, stun); a level without them keeps its older boss art. */
+  bosses?: SoloBossArt[];
   spots: SoloSpot[];
   spotArt: Record<string, SoloSpotArt>;
   /** Collectibles [x, y], picked up by walking through. Flags are `tag0`, `tag1`, … */
@@ -205,6 +213,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     // Missing files only log a warning; every art slot falls back to the old colour block.
     for (const [key, path, frameWidth, frameHeight] of this.level.sheets) this.load.spritesheet(key, SOLO_ASSET + path, { frameWidth, frameHeight });
     for (const [key, path] of this.level.images) this.load.image(key, SOLO_ASSET + path);
+    this.load.image(SOLO_SAILBOAT[0], SOLO_ASSET + SOLO_SAILBOAT[1]);
+    for (const art of this.level.bosses ?? []) preloadBossArt(this, SOLO_ASSET, art);
     preloadSoloCombat(this, import.meta.env.BASE_URL);
   }
 
@@ -223,8 +233,11 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     this.foes = new SoloEnemies(this, this.feel, soloFont);
     createSoloCombatAnims(this);
     for (const [key] of L.sheets) {
-      if (this.art(key) && !this.anims.exists(`${key}-idle`)) this.anims.create({ key: `${key}-idle`, frames: this.anims.generateFrameNumbers(key, { start: 0, end: 3 }), frameRate: 5, repeat: -1 });
+      // Up to four frames; a two-frame sheet (the beacon lamp) gets a two-frame loop rather than missing-frame warnings.
+      const end = this.art(key) ? Math.min(3, this.textures.get(key).frameTotal - 2) : -1;
+      if (end >= 0 && !this.anims.exists(`${key}-idle`)) this.anims.create({ key: `${key}-idle`, frames: this.anims.generateFrameNumbers(key, { start: 0, end }), frameRate: 5, repeat: -1 });
     }
+    for (const art of L.bosses ?? []) createBossArtAnims(this, art);
     this.buildWorld();
     this.hero = this.physics.add.sprite(this.spawnX(), this.spawnY(), "solo-player").setDisplaySize(56, 56).setDepth(8);
     this.hero.setSize(25, 44).setOffset(27, 25).setCollideWorldBounds(true).setVisible(false);
@@ -243,6 +256,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
         marker.setScale(a.height / marker.height);
         if (a.anim) marker.play(`${a.key}-idle`);
         if (a.tint !== undefined) marker.setTint(a.tint);
+        if (a.depth !== undefined) marker.setDepth(a.depth);
       }
       this.markers.set(s.id, marker);
       this.labels.set(s.id, this.add.text(s.x, Math.min(s.y - 43, marker.getTopCenter().y! - 14), s.label, { fontFamily: soloFont, fontSize: "16px", color: "#fff0cc", backgroundColor: "#16332e" }).setOrigin(0.5));
@@ -315,6 +329,16 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected ui(keys: string, touch: string) { return this.touch?.enabled ? touch : keys; }
   /** True when a texture actually loaded (a failed load leaves no texture behind). */
   protected art(key: string) { return this.textures.exists(key); }
+  /**
+   * A boss drawn with P11 art, standing on `floorY` at scale 1, playing idle, with its poses and touch widths;
+   * undefined when the idle sheet failed to load, so the level puts its old stand-in there instead.
+   */
+  protected bossArt(art: SoloBossArt, x: number, floorY: number): { body: Phaser.GameObjects.Sprite; fit: { poses: SoloEnemyPoses; bodyHalfWidth: number; strikeHalfWidth: number } } | undefined {
+    const poses = bossPoses(this, art);
+    if (!poses) return undefined;
+    const body = this.add.sprite(x, floorY, art.key).setOrigin(0.5, art.footRow / art.frameHeight).setScale(1).play(poses.idle);
+    return { body, fit: { poses, bodyHalfWidth: art.bodyHalfWidth, strikeHalfWidth: art.strikeHalfWidth } };
+  }
   /** A one-way platform: the hero can jump up through it from below. */
   protected floor(left: number, right: number, top: number, tile = top >= 500 ? "solo-floor-dock" : "solo-floor-wood") {
     const r = this.add.rectangle((left + right) / 2, top + 12, right - left, 24, 0x846d4e).setStrokeStyle(2, 0xb69d6a);

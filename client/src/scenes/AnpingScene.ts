@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { SoloLevelScene, soloFont as font, type SoloLevelConfig, type SoloSpot, type SoloSpotArt } from "../game/soloLevel";
+import { SoloLevelScene, soloFont as font, soloShipArt, type SoloLevelConfig, type SoloSpot, type SoloSpotArt } from "../game/soloLevel";
 
 const TIDE_PERIOD = 36000;
 const LOW_TIDE_MS = 24000;
@@ -25,7 +25,7 @@ const images: [string, string][] = [
   ["solo-seal", "p9/items/quest_seal.png"]
 ];
 // 補給工具匣、修復棧橋、港口信號鐘、潮間藏物 use the closest existing prop until dedicated art exists.
-// 北上船班 has no art yet and stays a colour block.
+// 北上船班 uses the shared P11 sailboat; the 霧潮守衛 keeps its older sheet (no P11 art for it yet).
 const spotArt: Record<string, SoloSpotArt> = {
   clerk: { key: "solo-npc-clerk", height: 56, feet: 0.95, anim: true },
   boatman: { key: "solo-npc-boatman", height: 56, feet: 0.95, anim: true },
@@ -39,7 +39,8 @@ const spotArt: Record<string, SoloSpotArt> = {
   crate2: { key: "solo-cargo-chest", height: 40, feet: 0.95 },
   crate3: { key: "solo-cargo-chest", height: 40, feet: 0.95 },
   bell: { key: "solo-lantern", height: 72, feet: 0.96 },
-  huweiCrate: { key: "solo-cargo-crates", height: 46, feet: 0.96 }
+  huweiCrate: { key: "solo-cargo-crates", height: 46, feet: 0.96 },
+  northShip: soloShipArt
 };
 const spots: SoloSpot[] = [
   { id: "clerk", x: 150, y: 460, label: "帳房阿成", color: 0xeac887 },

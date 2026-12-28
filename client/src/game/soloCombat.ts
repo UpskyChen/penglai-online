@@ -148,6 +148,56 @@ export class SoloCombatFeel {
   toggleMute() { this.audio.setMuted(!this.audio.isMuted()); return this.audio.isMuted(); }
 }
 
+/**
+ * A boss drawn as P11 sheets (see scripts/assets/p11-records.json): `${base}_idle.png` (4 frames),
+ * `${base}_attack.png` (4 frames: 1–2 wind-up, 3–4 strike) and `${base}_stun.png` (2 frames), all facing right.
+ * Shown at scale 1 with the feet on row `footRow`. Only the look changes: moves, health and damage stay with the enemy kind.
+ */
+export interface SoloBossArt {
+  key: string;
+  base: string;
+  frameWidth: number;
+  frameHeight: number;
+  footRow: number;
+  /**
+   * Half the drawn body's width at rest, and how far the strike frames reach forward, in px from the sprite's centre
+   * plus the hero's half-width, so a touch counts where the drawing touches.
+   */
+  bodyHalfWidth: number;
+  strikeHalfWidth: number;
+}
+
+/** Animation keys for a boss's poses; a missing one falls back to idle. */
+export interface SoloEnemyPoses { idle: string; windup?: string; strike?: string; stun?: string }
+
+/** Queue a boss's three sheets. A file that fails to load leaves no texture, and the level uses its old stand-in. */
+export function preloadBossArt(scene: Phaser.Scene, assetRoot: string, art: SoloBossArt) {
+  const size = { frameWidth: art.frameWidth, frameHeight: art.frameHeight };
+  scene.load.spritesheet(art.key, `${assetRoot}${art.base}_idle.png`, size);
+  scene.load.spritesheet(`${art.key}-attack`, `${assetRoot}${art.base}_attack.png`, size);
+  scene.load.spritesheet(`${art.key}-stun`, `${assetRoot}${art.base}_stun.png`, size);
+}
+
+/** Make the pose animations for whichever of a boss's sheets loaded. */
+export function createBossArtAnims(scene: Phaser.Scene, art: SoloBossArt) {
+  const make = (key: string, texture: string, start: number, end: number, frameRate: number, repeat: number) => {
+    if (!scene.textures.exists(texture) || scene.anims.exists(key)) return;
+    scene.anims.create({ key, frames: scene.anims.generateFrameNumbers(texture, { start, end }), frameRate, repeat });
+  };
+  make(`${art.key}-idle`, art.key, 0, 3, 5, -1);
+  make(`${art.key}-windup`, `${art.key}-attack`, 0, 1, 4, 0);
+  make(`${art.key}-strike`, `${art.key}-attack`, 2, 3, 8, 0);
+  make(`${art.key}-stun`, `${art.key}-stun`, 0, 1, 4, -1);
+}
+
+/** The poses that exist for a boss, or undefined when its idle sheet did not load. */
+export function bossPoses(scene: Phaser.Scene, art: SoloBossArt): SoloEnemyPoses | undefined {
+  const has = (k: string) => scene.anims.exists(k) ? k : undefined;
+  const idle = has(`${art.key}-idle`);
+  if (!idle) return undefined;
+  return { idle, windup: has(`${art.key}-windup`), strike: has(`${art.key}-strike`), stun: has(`${art.key}-stun`) };
+}
+
 export type SoloEnemyKind = "rat" | "slime" | "puppet" | "guardian" | "thief" | "wisp" | "crab";
 type EnemyState = "patrol" | "chase" | "windup" | "lunge" | "recover" | "dead";
 type EnemyBody = Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle;
@@ -216,6 +266,13 @@ export interface SoloEnemy {
   lowTideOnly: boolean;
   hidden: boolean;
   turnAt: number;
+  /** Optional drawn poses (bosses with P11 art); without them the sprite keeps the animation it was given. */
+  poses?: SoloEnemyPoses;
+  /** Optional touch half-widths that follow the drawing, at rest and while lunging (default: the kind's halfWidth). */
+  bodyHalfWidth?: number;
+  strikeHalfWidth?: number;
+  /** Look only: keeps the strike pose up for a moment after a ground wave, which has no lunge of its own. */
+  strikeUntil: number;
 }
 
 /** A strip of lamplight on the floor. */
@@ -258,6 +315,10 @@ export interface SoloEnemyOptions {
   onLure?: () => void;
   /** Crab only: hides in the sand at high tide. */
   lowTideOnly?: boolean;
+  /** Drawn poses for wind-up, strike and stun; see SoloEnemy.poses. */
+  poses?: SoloEnemyPoses;
+  bodyHalfWidth?: number;
+  strikeHalfWidth?: number;
 }
 
 export interface HeroState { x: number; y: number }
@@ -321,6 +382,7 @@ export class SoloEnemies {
       homeX: body.x, homeY: o.floorY, minY: o.minY ?? o.floorY, maxY: o.maxY ?? o.floorY,
       lure: o.lure, onLure: o.onLure, lureMs: 0, lureWarned: false,
       lowTideOnly: !!o.lowTideOnly, hidden: false, turnAt: 0,
+      poses: o.poses, bodyHalfWidth: o.bodyHalfWidth, strikeHalfWidth: o.strikeHalfWidth, strikeUntil: 0,
       bar: this.scene.add.graphics().setDepth(12),
       label: this.scene.add.text(body.x, 0, o.name, { fontFamily: this.font, fontSize: "14px", color: "#ffdbd7", backgroundColor: "#16332e" }).setOrigin(0.5).setDepth(12),
       alert: this.scene.add.text(body.x, 0, "!", { fontFamily: this.font, fontSize: "30px", color: "#ff6a5f", stroke: "#102a2e", strokeThickness: 5 }).setOrigin(0.5).setDepth(13).setVisible(false)
@@ -350,11 +412,13 @@ export class SoloEnemies {
       e.vx *= Math.exp(-9 * dt);
       if (Math.abs(e.vx) < 8) e.vx = 0;
       let x = e.body.x + (move + e.vx) * dt;
-      if (x <= e.minX) { x = e.minX; if (e.state === "patrol") e.dir = 1; }
-      if (x >= e.maxX) { x = e.maxX; if (e.state === "patrol") e.dir = -1; }
+      const [lo, hi] = this.limits(e);
+      if (x <= lo) { x = lo; if (e.state === "patrol") e.dir = 1; }
+      if (x >= hi) { x = hi; if (e.state === "patrol") e.dir = -1; }
       e.body.setPosition(x, e.floorY + e.hopY);
       this.decorate(e, time);
-      if (!e.hidden && Math.abs(hero.x - x) < t.halfWidth && Math.abs(e.floorY + e.hopY - 20 - hero.y) < 45) {
+      const half = (e.state === "lunge" ? e.strikeHalfWidth : e.bodyHalfWidth) ?? t.halfWidth;
+      if (!e.hidden && Math.abs(hero.x - x) < half && Math.abs(e.floorY + e.hopY - 20 - hero.y) < 45) {
         const extra = e.enraged ? 6 : 0;
         hits.push({ damage: (e.state === "lunge" ? t.lungeDamage : t.contact) + extra, fromX: x });
       }
@@ -497,6 +561,7 @@ export class SoloEnemies {
       if (time < e.stateUntil) return 0;
       if (e.pending === "wave") {
         this.spawnWaves(e, time);
+        e.strikeUntil = time + 320;
         e.state = "recover"; e.stateUntil = time + 600 * pace;
       } else {
         e.state = "lunge"; e.stateUntil = time + t.lungeMs;
@@ -504,7 +569,8 @@ export class SoloEnemies {
       return 0;
     }
     if (e.state === "lunge") {
-      if (time >= e.stateUntil || e.body.x <= e.minX || e.body.x >= e.maxX) { e.state = "recover"; e.stateUntil = time + t.recover * pace; }
+      const [lo, hi] = this.limits(e);
+      if (time >= e.stateUntil || e.body.x <= lo || e.body.x >= hi) { e.state = "recover"; e.stateUntil = time + t.recover * pace; }
       return e.dir * t.lunge * (e.enraged ? 1.15 : 1);
     }
     if (e.state === "recover") {
@@ -686,6 +752,15 @@ export class SoloEnemies {
     e.onDefeat?.();
   }
 
+  /**
+   * Where the body may stand: its own range, kept far enough from the world's edges that a sized boss sheet
+   * (bodyHalfWidth) is drawn whole on screen. Enemies without one use their range as before.
+   */
+  private limits(e: SoloEnemy): [number, number] {
+    if (e.bodyHalfWidth === undefined) return [e.minX, e.maxX];
+    const inset = Math.max(0, e.bodyHalfWidth - 10), w = this.scene.physics.world.bounds;
+    return [Math.max(e.minX, w.left + inset), Math.min(e.maxX, w.right - inset)];
+  }
   private inRange(e: SoloEnemy, x: number, slack: number) { return x > e.minX - slack && x < e.maxX + slack; }
 
   /** Facing, flashes, the warning sign, the health bar and the name tag. */
@@ -696,6 +771,14 @@ export class SoloEnemies {
     const stunned = time < e.stunUntil;
     if (body instanceof Phaser.GameObjects.Sprite) {
       body.setFlipX((e.dir > 0) === e.facesLeft);
+      if (e.poses) {
+        // Wind-up shows attack frames 1–2, the dash or wave frames 3–4, a stun the dizzy loop; otherwise idle.
+        const pose = stunned ? e.poses.stun
+          : warn ? e.poses.windup
+            : e.state === "lunge" || time < e.strikeUntil ? e.poses.strike : undefined;
+        const key = pose ?? e.poses.idle;
+        if (body.anims.currentAnim?.key !== key) body.play(key);
+      }
       if (time < e.hitAt) body.setTintFill(0xffffff);
       else if (warn) body.setTint(Math.floor(time / 90) % 2 ? (waveWarn ? 0x4ad8ff : 0xff4a4a) : (waveWarn ? 0xc8f4ff : 0xffb0a0));
       else if (stunned) body.setTint(Math.floor(time / 160) % 2 ? 0xffe08a : 0xfff4c8);
@@ -706,10 +789,13 @@ export class SoloEnemies {
       body.setAlpha(time < e.hitAt ? 0.4 : warn && Math.floor(time / 90) % 2 ? 0.55 : 1);
     }
     const top = body.getTopCenter().y!;
-    e.alert.setText(stunned ? "暈" : waveWarn ? "跳！" : "!").setColor(stunned ? "#ffe08a" : waveWarn ? "#8defff" : "#ff6a5f").setVisible(warn || stunned).setPosition(body.x, top - 48);
-    e.label.setPosition(body.x, top - 28).setVisible(!e.hidden);
+    // Keep the name, bar and alert inside the level when the body stands near its edge.
+    const cam = this.scene.cameras.main.getBounds(), half = Math.max(27, e.label.width / 2) + 2;
+    const tagX = Phaser.Math.Clamp(body.x, cam.left + half, Math.max(cam.left + half, cam.right - half));
+    e.alert.setText(stunned ? "暈" : waveWarn ? "跳！" : "!").setColor(stunned ? "#ffe08a" : waveWarn ? "#8defff" : "#ff6a5f").setVisible(warn || stunned).setPosition(tagX, top - 48);
+    e.label.setPosition(tagX, top - 28).setVisible(!e.hidden);
     if (e.hidden) { e.bar.clear(); return; }
-    e.bar.clear().fillStyle(0x172e31).fillRect(body.x - 27, top - 15, 54, 7);
-    e.bar.fillStyle(e.phase === 2 ? 0xff6a5f : 0xf28c85).fillRect(body.x - 26, top - 14, 52 * Math.max(0, e.hp) / e.maxHp, 5);
+    e.bar.clear().fillStyle(0x172e31).fillRect(tagX - 27, top - 15, 54, 7);
+    e.bar.fillStyle(e.phase === 2 ? 0xff6a5f : 0xf28c85).fillRect(tagX - 26, top - 14, 52 * Math.max(0, e.hp) / e.maxHp, 5);
   }
 }

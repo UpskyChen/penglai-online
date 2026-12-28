@@ -1,6 +1,7 @@
 import Phaser from "phaser";
-import { SoloLevelScene, soloFont as font, type SoloLevelConfig, type SoloSpot, type SoloSpotArt } from "../game/soloLevel";
+import { SoloLevelScene, soloFont as font, soloShipArt, type SoloLevelConfig, type SoloSpot, type SoloSpotArt } from "../game/soloLevel";
 import type { LightZone } from "../game/soloCombat";
+import { LUKANG_BOSS_ART } from "../game/p11Art";
 
 /**
  * 鹿港（約 1900）: level 3 of the standalone game. The money for the 滬尾 books never reached the 商棧's ledger.
@@ -18,7 +19,6 @@ const sheets: [string, string, number, number][] = [
   ["solo-npc-chen", "p8/npcs/anping_harbor_clerk_idle.png", 80, 80],
   ["solo-npc-atu", "p8/npcs/archive_curator_idle.png", 80, 80],
   ["solo-npc-xiaoman", "p8/npcs/observatory_keeper_idle.png", 80, 80],
-  ["lukang-guardian", "p8/monsters/warehouse_sentry_idle.png", 128, 96],
   ["lukang-rat", "p8/monsters/warehouse_rat_idle.png", 64, 48],
   ["lukang-thief", "p8/monsters/granary_rat_idle.png", 64, 48],
   ["solo-puppet", "p8/monsters/mist_puppet_idle.png", 80, 80],
@@ -71,7 +71,8 @@ const spotArt: Record<string, SoloSpotArt> = {
   boatman: npc("solo-npc-boatman"), gui: npc("solo-npc-gui"), chen: npc("solo-npc-chen"), atu: npc("solo-npc-atu"), xiaoman: npc("solo-npc-xiaoman"),
   desk: { key: "lukang-ledger", height: 34, feet: 0.95 },
   letter: { key: "solo-seal", height: 30, feet: 0.95 },
-  ...Object.fromEntries(SACK_XS.map((_, i) => [`sack${i}`, sack]))
+  ...Object.fromEntries(SACK_XS.map((_, i) => [`sack${i}`, sack])),
+  northShip: soloShipArt
 };
 /** The thief's escape: off the 帳房 floor, down to the street, then a last stand near the 藥鋪. */
 const THIEF_ROUTE = [{ x: 2700, y: Y.roof }, { x: 2470, y: Y.roof }, { x: 2410, y: Y.ground }, { x: 2050, y: Y.ground }];
@@ -98,6 +99,7 @@ const LUKANG: SoloLevelConfig = {
   checkpointLatest: true,
   sheets,
   images,
+  bosses: [LUKANG_BOSS_ART],
   spots,
   spotArt,
   tags: SEALS,
@@ -363,10 +365,9 @@ export class LukangScene extends SoloLevelScene {
       }) });
   }
   private spawnBoss() {
-    const body = this.art("lukang-guardian")
-      ? this.add.sprite(3060, Y.ground, "lukang-guardian").setOrigin(0.5, 0.95).setScale(0.75).play("lukang-guardian-idle")
-      : this.add.rectangle(3060, Y.ground, 64, 60, 0x8a6239).setStrokeStyle(3, 0xf0dfb4);
-    this.foes.add({ kind: "guardian", name: "貨棧巡弋者", body, hp: 30, minX: 2930, maxX: 3180, floorY: Y.ground, facesLeft: true,
+    const art = this.bossArt(LUKANG_BOSS_ART, 3060, Y.ground);
+    const body = art?.body ?? this.add.rectangle(3060, Y.ground, 64, 60, 0x8a6239).setStrokeStyle(3, 0xf0dfb4);
+    this.foes.add({ kind: "guardian", name: "貨棧巡弋者", body, hp: 30, minX: 2930, maxX: 3180, floorY: Y.ground, ...art?.fit,
       lights: () => DITCHES,
       stunNotice: "貨棧巡弋者陷進淤泥拔不出腳！趁現在猛攻（傷害加倍）",
       summonNotice: "貨棧巡弋者敲響木箱，叫來了貨棧鼠！",
