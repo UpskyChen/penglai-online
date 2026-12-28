@@ -3,6 +3,77 @@
   "seedNote": "The built-in image tool does not return a seed, so seed is null; sourceSha256 identifies the exact source image.",
   "records": [
     {
+      "id": "A1",
+      "file": "client/public/assets/p11/monsters/estuary_tide_eye_guardian_idle.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Wide landscape image: one horizontal row of exactly 4 equally spaced poses of the SAME creature, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. Creature: a TALL SLENDER river-mouth mud guardian shaped like a narrow leaning tower of wet BLUE-GREY estuary silt (slate grey-blue mud, not brown), about 2.2 times as tall as wide, with NO human anatomy: no muscles, no ribs, no neck, no human hands or feet. A pale weathered broken mooring post sticks up from the top like a hat with a hemp rope loop. Its upper body holds ONE single HUGE round friendly-fierce cartoon eye, as wide as two thirds of the body: cream eyeball, big glowing cold-cyan iris, dark round pupil, white highlight and a heavy mud eyelid giving a grumpy look. The eye looks to the right. A tattered fishing net drapes over the left side like a shawl with pale oyster shells stuck on it. Two simple thick mitten-like mud arms hang close to the body, two short chunky mud-lump feet. Chunky, rounded, toy-like shapes. Facing right in three-quarter side view. The 4 poses are a calm idle breathing loop: neutral, slight rise, highest, slight sink. Feet stay planted on exactly the same ground line in every pose.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "ebeb5f46-e903-4495-a14b-4d033ec67bc5",
+      "referenceImages": [
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a1_idle.png",
+      "sourceSha256": "37df364a2fbc4ca0628d02a56d23548e344788b4889d7309085ef30c0389cb0f",
+      "frame": {
+        "width": 128,
+        "height": 96,
+        "count": 4
+      },
+      "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": ""
+    },
+    {
+      "id": "A1",
+      "file": "client/public/assets/p11/monsters/estuary_tide_eye_guardian_attack.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Use the first attached image as the exact design of the creature: keep identical design, colours, proportions and drawn size. The second attached image is only the overall art style. Wide landscape image: one horizontal row of exactly 4 equally spaced attack poses of the SAME creature facing right, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. Pose 1 (wind-up start): leans back, arms pulling back, eye narrowing. Pose 2 (wind-up peak): strongly arched back, both mud arms raised beside the eye but no higher than the top of the post, the cyan eye wide open and very bright. Pose 3 (strike): lunges its upper body to the right with both long arms thrust forward. Pose 4 (follow-through): body bent low forward, arms swinging down, eye dimmer. No projectile drawn. All poses rest on the same ground line.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "f73ac8ed-207f-4c75-8e56-4e8892488329",
+      "referenceImages": [
+        "tmp/imagegen/p11/src/a1_idle.png",
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a1_attack.png",
+      "sourceSha256": "e65a44087d1c05fc315924d043cdfbc211b09e2b8f3e629e33448c6fca001baf",
+      "frame": {
+        "width": 128,
+        "height": 96,
+        "count": 4
+      },
+      "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": ""
+    },
+    {
+      "id": "A1",
+      "file": "client/public/assets/p11/monsters/estuary_tide_eye_guardian_stun.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Use the first attached image as the exact design of the creature: keep identical design, colours, proportions and drawn size. The second attached image is only the overall art style. IMPORTANT: each pose including the stars must fit the same imaginary box, no wider and no taller than the standing creature in the first image. Wide landscape image: one horizontal row of exactly 2 equally spaced dizzy stunned poses of the SAME creature facing right, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. The creature is slumped and leaning sideways, arms dangling, the huge eye drawn as a dizzy spiral in dull cyan. Three small chunky yellow stars float in front of the mooring post on its head, overlapping it and not above it, with no ring line. Pose 1 leans a little left, pose 2 leans a little right with the stars moved. Both rest on the same ground line.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "69135c1c-2ba8-4969-8000-0a29aa34be8d",
+      "referenceImages": [
+        "tmp/imagegen/p11/src/a1_idle.png",
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a1_stun.png",
+      "sourceSha256": "6d2f4df349ccfcdb92386a2290ce7f42f15caab1205d477ed600b8359589c35e",
+      "frame": {
+        "width": 128,
+        "height": 96,
+        "count": 2
+      },
+      "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": ""
+    },
+    {
       "id": "A2",
       "file": "client/public/assets/p11/monsters/lukang_sack_sentry_idle.png",
       "kind": "monster-sprite",
@@ -24,6 +95,54 @@
       "bottomEdge": 92,
       "generatedAt": "2026-12-28",
       "notes": ""
+    },
+    {
+      "id": "A2",
+      "file": "client/public/assets/p11/monsters/lukang_sack_sentry_attack.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Use the first attached image as the exact design of the creature: keep identical design, colours, proportions and drawn size. The second attached image is only the overall art style. Wide landscape image: one horizontal row of exactly 4 equally spaced attack poses of the SAME creature facing right, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. Pose 1 (wind-up start): crouches, both bamboo poles pulled back to the left. Pose 2 (wind-up peak): body twisted, both poles raised high above its back, eyes bright. Pose 3 (strike): both poles swung forward to the right at chest height, a few rice grains flying. Pose 4 (follow-through): poles swung low to the front right, body tipping forward. Poles stay short. All poses rest on the same ground line.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "2eea0eb4-84b3-4276-99fd-0d57a4f0579a",
+      "referenceImages": [
+        "tmp/imagegen/p11/src/a2_idle.png",
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a2_attack.png",
+      "sourceSha256": "e5c75429cfc7b72baa2bf6b0984d79c13c7d5e36e08c0ba8138098312b94daa8",
+      "frame": {
+        "width": 128,
+        "height": 96,
+        "count": 4
+      },
+      "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": ""
+    },
+    {
+      "id": "A2",
+      "file": "client/public/assets/p11/monsters/lukang_sack_sentry_stun.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Use the first attached image as the exact design of the creature: keep identical design, colours, proportions and drawn size. The second attached image is only the overall art style. Wide landscape image: one horizontal row of exactly 2 equally spaced dizzy stunned poses of the SAME creature facing right, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. The creature is sagging lopsided, sacks slipping, bamboo poles drooping to the ground, eyes drawn as two dizzy gold spirals. Three small chunky yellow stars circle just above its head, close to it. Pose 1 leans a little left, pose 2 leans a little right with the stars moved. Both rest on the same ground line.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "2257bc69-2478-48f0-b9dc-893024124e48",
+      "referenceImages": [
+        "tmp/imagegen/p11/src/a2_idle.png",
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a2_stun.png",
+      "sourceSha256": "e163c899e5ded779682a111d1125c81b029c747114c0007eea9cd6afabcf35b4",
+      "frame": {
+        "width": 128,
+        "height": 96,
+        "count": 2
+      },
+      "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": "Dizzy stars moved lower in post so the body keeps the idle size."
     },
     {
       "id": "A3",
@@ -49,6 +168,54 @@
       "notes": ""
     },
     {
+      "id": "A3",
+      "file": "client/public/assets/p11/monsters/tea_roaster_warden_attack.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Use the first attached image as the exact design of the creature: keep identical design, colours, proportions and drawn size. The second attached image is only the overall art style. Wide landscape image: one horizontal row of exactly 4 equally spaced attack poses of the SAME creature facing right, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. Pose 1 (wind-up start): squats and the basket squeezes down, smoke arms drawn in. Pose 2 (wind-up peak): basket swells bigger, embers blazing bright orange through every gap, smoke arms raised high. Pose 3 (strike): tips forward to the right with the basket mouth open toward the right and smoke arms slammed down in front, embers bright. Pose 4 (follow-through): leaning forward, embers dimmer, smoke arms low. No projectile drawn. All poses rest on the same ground line.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "b32989a9-82e4-4b08-9d88-ac762e767d5f",
+      "referenceImages": [
+        "tmp/imagegen/p11/src/a3_idle.png",
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a3_attack.png",
+      "sourceSha256": "c03066afc270251ef657aa17d82847be9f9a57f82f4b48360c8454d51599a811",
+      "frame": {
+        "width": 128,
+        "height": 96,
+        "count": 4
+      },
+      "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": ""
+    },
+    {
+      "id": "A3",
+      "file": "client/public/assets/p11/monsters/tea_roaster_warden_stun.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Use the first attached image as the exact design of the creature: keep identical design, colours, proportions and drawn size. The second attached image is only the overall art style. Wide landscape image: one horizontal row of exactly 2 equally spaced dizzy stunned poses of the SAME creature facing right, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. The creature is tilted sideways on wobbly legs, basket embers almost out and dark, smoke arms drooping, eyes drawn as two dizzy orange spirals. Three small chunky yellow stars circle just above its head, close to it. Pose 1 leans a little left, pose 2 leans a little right with the stars moved. Both rest on the same ground line.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "61178f07-36fe-482b-8653-fdfcf447d18c",
+      "referenceImages": [
+        "tmp/imagegen/p11/src/a3_idle.png",
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a3_stun.png",
+      "sourceSha256": "e4db6b6b25ef9c9f03d752cb3ac50a770762c071c7dc231de697280d58d149db",
+      "frame": {
+        "width": 128,
+        "height": 96,
+        "count": 2
+      },
+      "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": "Dizzy stars moved lower in post so the body keeps the idle size."
+    },
+    {
       "id": "A4",
       "file": "client/public/assets/p11/monsters/driftwood_brute_idle.png",
       "kind": "monster-sprite",
@@ -68,6 +235,78 @@
         "count": 4
       },
       "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": ""
+    },
+    {
+      "id": "A4",
+      "file": "client/public/assets/p11/monsters/driftwood_brute_attack.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Use the first attached image as the exact design of the creature: keep identical design, colours, proportions and drawn size. The second attached image is only the overall art style. Wide landscape image: one horizontal row of exactly 4 equally spaced attack poses of the SAME creature facing right, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. IMPORTANT: every pose must fit the same imaginary box, no wider and no taller than the standing creature in the first image; the log keeps its full thickness and is never stretched, and its legs stay tucked under the body, never reaching out behind. Pose 1 (wind-up start): the log squats low on bent legs, eyes narrowing. Pose 2 (wind-up peak): rear end squatting on the ground, front (right) end tilted up by only about 12 degrees, jagged mouth wide open, eyes very bright green. Pose 3 (strike): front end tilted slightly down, thrusting to the right with the mouth snapping, short legs pushing under the body, water weed blown to the left. Pose 4 (follow-through): log level and low, legs bent, mouth closed, weeds swinging forward. All poses rest on the same ground line.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "fcfe55e6-14a4-41e9-b89a-46d652b989f4",
+      "referenceImages": [
+        "tmp/imagegen/p11/src/a4_idle.png",
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a4_attack.png",
+      "sourceSha256": "0f8112edffeb2ed01cc776246e726fc2efb76654b358b98444ea449abeff0cbe",
+      "frame": {
+        "width": 160,
+        "height": 96,
+        "count": 4
+      },
+      "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": ""
+    },
+    {
+      "id": "A4",
+      "file": "client/public/assets/p11/monsters/driftwood_brute_stun.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Use the first attached image as the exact design of the creature: keep identical design, colours, proportions and drawn size. The second attached image is only the overall art style. IMPORTANT: each pose including the stars must fit the same imaginary box, no wider and no taller than the standing creature in the first image. Wide landscape image: one horizontal row of exactly 2 equally spaced dizzy stunned poses of the SAME creature facing right, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. The creature is log sagging with its legs splayed out, eyes drawn as two dizzy green spirals. Three small chunky yellow stars float right in front of the upper edge of its sawn face, overlapping the log and not above its branches, with no ring line. Legs are bent under the body and nothing hangs below the feet. Pose 1 leans a little left, pose 2 leans a little right with the stars moved. Both rest on the same ground line.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "1b3f0d82-8877-4adc-b5b5-c4d7f21d2823",
+      "referenceImages": [
+        "tmp/imagegen/p11/src/a4_idle.png",
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a4_stun.png",
+      "sourceSha256": "60a79753e398027070368456b8e8e6057e0bb835f8f30e7a778689b50d2b0b70",
+      "frame": {
+        "width": 160,
+        "height": 96,
+        "count": 2
+      },
+      "bottomEdge": 92,
+      "generatedAt": "2026-12-28",
+      "notes": ""
+    },
+    {
+      "id": "A5",
+      "file": "client/public/assets/p11/monsters/driftwood_small_idle.png",
+      "kind": "monster-sprite",
+      "prompt": "Hand-painted detailed pixel-art game sprite with clear pixel clusters, 3 to 5 mineral-toned shades per colour area. Dark brown-ink outline (#201810 to #403020), never pure black. Light from the upper left with a thin warm rim light on lit edges. Perfectly flat solid #ff00ff background filling the whole canvas, no gradient, no ground, no cast shadow, no scenery, no text, no letters, no frame lines, no watermark. No magenta or pink on the subject. Fierce but a little cute, suitable for primary-school children: no blood, no human face. Original creature design. Use the first attached image as the parent design: this is a small broken-off piece of the same creature, same wood, rope and moss-green eyes. The second attached image is only the overall art style. Wide landscape image: one horizontal row of exactly 4 equally spaced poses of the SAME small creature facing right, same size, same design, same ground line, wide empty gaps between them, nothing touching the canvas edge. Creature: a short chubby chunk of driftwood log lying horizontally, about 1.4 times as wide as tall, splintered broken left end, sawn right end, two big round moss-green glowing eyes, one small twig with a wet leaf on top, four tiny stub legs. The 4 poses are a bouncy loop usable for both idle and running: legs together, stretch up, legs apart, squash down. Lowest foot touches the same ground line in every pose.",
+      "model": "Codex CLI 0.172.0 built-in image generation (image model id not exposed)",
+      "seed": null,
+      "generationId": "9a81627d-d768-428c-bfc3-266329b29589",
+      "referenceImages": [
+        "tmp/imagegen/p11/src/a4_idle.png",
+        "client/public/assets/p8/style/p8_anping_style_anchor.png"
+      ],
+      "keyColor": "#ff00ff",
+      "sourceFile": "tmp/imagegen/p11/src/a5_driftwood_small_idle.png",
+      "sourceSha256": "3dae35c49b4d3a0cb3bb6ef89aaefd6f8aeeb88b8b9e81421a247901112a3098",
+      "frame": {
+        "width": 96,
+        "height": 64,
+        "count": 4
+      },
+      "bottomEdge": 60,
       "generatedAt": "2026-12-28",
       "notes": ""
     },
