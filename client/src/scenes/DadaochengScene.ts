@@ -335,7 +335,12 @@ export class DadaochengScene extends SoloLevelScene {
     const name = "茶埠守望者";
     this.foes.add({ kind: "guardian", name, body, hp: 34, minX: 2690, maxX: 2990, floorY: Y.ground, ...art?.fit,
       lights: () => WET,
-      engageNotice: `${name}：閃紅「!」會衝撞，按 L 閃避；喊「跳！」會掀起水花，跳過去`,
+      engageNotice: `${name}：「看腳下！」時腳下冒泡就快走開，會噴蒸氣；火旺時還會灑火星，別踩`,
+      moves: {
+        far: ["steam", "embers"], near: ["embers", "steam"], enragedOnly: ["embers"],
+        // Slipping while the fire is high puts it out: the fire turns steady at once.
+        onStun: enraged => { if (enraged) this.douseFire(); }
+      },
       enrageNotice: `火旺了！${name}變得更快、更兇`,
       calmNotice: `火勢穩了，${name}的力量減弱`,
       stunNotice: `${name}踩到濕木板滑倒了！趁現在猛攻（傷害加倍）`,
@@ -346,6 +351,13 @@ export class DadaochengScene extends SoloLevelScene {
         this.award("boss", 40);
         this.time.delayedCall(450, () => this.show("跳板清出來了", "霧化的身影散成一片水氣。躲在貨堆後的洋行碼頭帳房走了出來：\n「好險！茶箱呢？快拿過來，船傍晚就要開。」\n\n把放下的茶箱扛起來，交給碼頭帳房。"));
       } });
+  }
+  /** Skip to the start of the next steady (火穩) stretch, as if the fire had been put out. */
+  private douseFire() {
+    const period = this.level.tide.period;
+    this.tideClock = Math.ceil(this.tideClock / period) * period;
+    // After the boss's own "calm" notice (next frame), so this one is what the player reads.
+    this.time.delayedCall(60, () => this.notify("茶埠守望者滑倒，把炭火澆熄了！火穩下來，趁現在猛攻（傷害加倍）"));
   }
   private meetBoss() {
     this.award("bossMet");

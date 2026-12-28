@@ -201,7 +201,48 @@ export function bossPoses(scene: Phaser.Scene, art: SoloBossArt): SoloEnemyPoses
 export type SoloEnemyKind = "rat" | "slime" | "puppet" | "guardian" | "thief" | "wisp" | "crab";
 type EnemyState = "patrol" | "chase" | "windup" | "lunge" | "recover" | "dead";
 type EnemyBody = Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle;
-type BossMove = "dash" | "wave";
+/**
+ * A boss move. 安平 uses only the first two (its guardian has no move table); the others belong to one level each.
+ * - dash 衝撞 (red "!"), wave 地浪 (cyan "跳！")
+ * - mistVolley 霧球三連發 (red "!", a swing cuts the balls), mistBlink 潛霧瞬移 (white mist at both ends first)
+ * - sackThrow 丟米包 (yellow "躲影子！", shadows mark where they land), poleSweep 扁擔橫掃 (red "!", jump or dodge)
+ * - embers 火星落地 (orange "看腳下！", only while enraged), steam 蒸氣柱 (orange "看腳下！", bubbles first)
+ * - logRoll 滾木 (cyan "跳！")
+ */
+export type SoloBossMoveId = "dash" | "wave" | "mistVolley" | "mistBlink" | "sackThrow" | "poleSweep" | "embers" | "steam" | "logRoll";
+type BossMove = SoloBossMoveId;
+
+/** Guardian only: what a boss splits into at half health, in place of calling for help. */
+export interface SoloBossSplit {
+  name: string;
+  /** One piece's body standing at `x` on the boss's floor, with drawn poses and touch widths when it has art. */
+  make: (x: number) => { body: EnemyBody; poses?: SoloEnemyPoses; bodyHalfWidth?: number; strikeHalfWidth?: number };
+  notice: string;
+}
+
+/**
+ * Guardian only: a boss's own moves, in place of 安平's dash + ground wave. Without it the guardian is unchanged.
+ * Every move is announced at least 0.6 s ahead; damage stays within 10–22.
+ */
+export interface SoloBossMoves {
+  /** Moves used in turn when the hero is beyond the guardian's reach, and when closer. */
+  far: SoloBossMoveId[];
+  near: SoloBossMoveId[];
+  /** Moves it only uses while enraged (the level's high swing), e.g. embers while the fire is high. */
+  enragedOnly?: SoloBossMoveId[];
+  /** A board shield: hits from the front glance off unless it is stunned; it turns slowly, and stays turned after a sack throw. */
+  frontGuard?: boolean;
+  guardNotice?: string;
+  openNotice?: string;
+  /** Stretches of dark mist where it only takes half damage. */
+  dimZones?: () => LightZone[];
+  dimNotice?: string;
+  /** Called when a lit zone stuns it, with whether it was enraged at the time. */
+  onStun?: (enraged: boolean) => void;
+  split?: SoloBossSplit;
+  /** Movement speed multiplier (default 1), e.g. for the pieces after a split. */
+  speed?: number;
+}
 
 export interface SoloEnemy {
   kind: SoloEnemyKind;
@@ -273,6 +314,15 @@ export interface SoloEnemy {
   strikeHalfWidth?: number;
   /** Look only: keeps the strike pose up for a moment after a ground wave, which has no lunge of its own. */
   strikeUntil: number;
+  /** Guardian with a move table only (see SoloBossMoves). */
+  moves?: SoloBossMoves;
+  moveTurn: number;
+  /** Where a mist blink will reappear. */
+  blinkTo: number;
+  /** No notices of its own (pieces after a split). */
+  quiet: boolean;
+  dimWarned: boolean;
+  guardWarned: boolean;
 }
 
 /** A strip of lamplight on the floor. */
@@ -319,6 +369,8 @@ export interface SoloEnemyOptions {
   poses?: SoloEnemyPoses;
   bodyHalfWidth?: number;
   strikeHalfWidth?: number;
+  /** Guardian only: its own moves; without this it fights like 安平's 霧潮守衛. */
+  moves?: SoloBossMoves;
 }
 
 export interface HeroState { x: number; y: number }
@@ -345,7 +397,68 @@ const STUN_MS = 3000;
 const STUN_COOLDOWN_MS = 5000;
 const LURE_MS = 2500;
 
-interface Shot { body: Phaser.GameObjects.Arc; vx: number; until: number; damage: number }
+interface Shot {
+  body: Phaser.GameObjects.Arc | Phaser.GameObjects.Sprite; vx: number; until: number; damage: number;
+  /** Mist volley: hidden at the boss until `at`, then thrown from where the boss stands. */
+  at?: number; from?: SoloEnemy;
+}
+/** A boss move's effect on the floor: shadows and sacks, embers, steam, logs, a sweep, mist puffs. */
+interface Hazard {
+  /** One frame; push a hit when it catches the hero. False when it has finished (it destroys itself). */
+  step(time: number, dt: number, hero: HeroState, hits: HeroHit[]): boolean;
+  destroy(): void;
+}
+
+/** P11 batch 1 effect sheets for the boss moves; each falls back to a drawn shape when it did not load. */
+export const BOSS_FX = {
+  mistBall: { key: "p11-fx-mist-ball", path: "p11/fx/mist_ball.png", w: 32, h: 32, frames: 2 },
+  riceSack: { key: "p11-fx-rice-sack", path: "p11/fx/rice_sack.png", w: 48, h: 40, frames: 1 },
+  riceBurst: { key: "p11-fx-rice-burst", path: "p11/fx/rice_sack_burst.png", w: 64, h: 48, frames: 4 },
+  ember: { key: "p11-fx-ember", path: "p11/fx/ember_patch.png", w: 64, h: 24, frames: 3 },
+  steam: { key: "p11-fx-steam", path: "p11/fx/steam_column.png", w: 48, h: 160, frames: 4 },
+  log: { key: "p11-fx-log", path: "p11/fx/rolling_log.png", w: 64, h: 64, frames: 1 }
+} as const;
+
+/** Queue the move effects. `assetRoot` ends in assets/. */
+export function preloadBossFx(scene: Phaser.Scene, assetRoot: string) {
+  for (const fx of Object.values(BOSS_FX)) scene.load.spritesheet(fx.key, assetRoot + fx.path, { frameWidth: fx.w, frameHeight: fx.h });
+}
+
+/** Loops for the mist ball and embers, one-shots for the rice burst and the steam eruption. */
+export function createBossFxAnims(scene: Phaser.Scene) {
+  const make = (key: string, texture: string, start: number, end: number, frameRate: number, repeat: number) => {
+    if (!scene.textures.exists(texture) || scene.anims.exists(key)) return;
+    scene.anims.create({ key, frames: scene.anims.generateFrameNumbers(texture, { start, end }), frameRate, repeat });
+  };
+  make(`${BOSS_FX.mistBall.key}-loop`, BOSS_FX.mistBall.key, 0, 1, 6, -1);
+  make(`${BOSS_FX.riceBurst.key}-once`, BOSS_FX.riceBurst.key, 0, 3, 14, 0);
+  make(`${BOSS_FX.ember.key}-loop`, BOSS_FX.ember.key, 0, 2, 8, -1);
+  make(`${BOSS_FX.steam.key}-erupt`, BOSS_FX.steam.key, 1, 3, 10, 0);
+}
+
+interface MoveLook { windup: number; alert: string; color: string; flash: [number, number] }
+const RED = { alert: "!", color: "#ff6a5f", flash: [0xff4a4a, 0xffb0a0] as [number, number] };
+const CYAN = { alert: "跳！", color: "#8defff", flash: [0x4ad8ff, 0xc8f4ff] as [number, number] };
+const YELLOW = { alert: "躲影子！", color: "#ffe066", flash: [0xffd23a, 0xfff2b0] as [number, number] };
+const ORANGE = { alert: "看腳下！", color: "#ffa04a", flash: [0xff8a2a, 0xffd0a0] as [number, number] };
+/** Wind-up (ms), the word over its head and its flash colours, for bosses with a move table. */
+const moveLooks: Record<SoloBossMoveId, MoveLook> = {
+  dash: { windup: 650, ...RED },
+  wave: { windup: 620, ...CYAN },
+  mistVolley: { windup: 650, ...RED },
+  // The warning is the mist at its feet and where it will come out, not a word.
+  mistBlink: { windup: 700, alert: "", color: "#e8f4f6", flash: [0xd8eef2, 0xffffff] },
+  sackThrow: { windup: 650, ...YELLOW },
+  poleSweep: { windup: 700, ...RED },
+  embers: { windup: 650, ...ORANGE },
+  steam: { windup: 620, ...ORANGE },
+  logRoll: { windup: 700, ...CYAN }
+};
+/** No move of a boss with a move table is announced less than this far ahead, even enraged. */
+const MIN_WARNING_MS = 620;
+const MAX_HIT = 22;
+/** A hero standing on (not jumping over) a floor. */
+const onFloor = (hero: HeroState, floorY: number) => hero.y > floorY - 48 && hero.y < floorY + 10;
 interface Wave { body: Phaser.GameObjects.Rectangle; vx: number; until: number; damage: number; floorY: number }
 
 /**
@@ -365,6 +478,7 @@ export class SoloEnemies {
   onNotice?: (text: string) => void;
   private shots: Shot[] = [];
   private waves: Wave[] = [];
+  private hazards: Hazard[] = [];
 
   constructor(private readonly scene: Phaser.Scene, private readonly feel: SoloCombatFeel, private readonly font: string) {}
 
@@ -383,6 +497,7 @@ export class SoloEnemies {
       lure: o.lure, onLure: o.onLure, lureMs: 0, lureWarned: false,
       lowTideOnly: !!o.lowTideOnly, hidden: false, turnAt: 0,
       poses: o.poses, bodyHalfWidth: o.bodyHalfWidth, strikeHalfWidth: o.strikeHalfWidth, strikeUntil: 0,
+      moves: o.moves, moveTurn: 0, blinkTo: 0, quiet: false, dimWarned: false, guardWarned: false,
       bar: this.scene.add.graphics().setDepth(12),
       label: this.scene.add.text(body.x, 0, o.name, { fontFamily: this.font, fontSize: "14px", color: "#ffdbd7", backgroundColor: "#16332e" }).setOrigin(0.5).setDepth(12),
       alert: this.scene.add.text(body.x, 0, "!", { fontFamily: this.font, fontSize: "30px", color: "#ff6a5f", stroke: "#102a2e", strokeThickness: 5 }).setOrigin(0.5).setDepth(13).setVisible(false)
@@ -405,9 +520,11 @@ export class SoloEnemies {
         : e.kind === "wisp" ? this.wisp(e, time, dt, hero)
         : e.kind === "crab" ? this.crab(e, time, hero, sameLevel, world.highTide)
         : e.kind === "puppet" ? this.puppet(e, time, hero, sameLevel)
-          : e.kind === "guardian" ? this.guardian(e, time, hero, sameLevel, world.highTide)
+          : e.kind === "guardian" ? (e.moves ? this.bossWithMoves(e, time, hero, sameLevel, world.highTide) : this.guardian(e, time, hero, sameLevel, world.highTide))
             : e.kind === "thief" && this.fleeing(e) ? this.flee(e, time, hero)
               : this.rat(e, time, hero, sameLevel);
+      // A boss that just split into pieces is gone.
+      if ((e.state as EnemyState) === "dead") continue;
       // Knockback decays smoothly; enemies never leave their own floor.
       e.vx *= Math.exp(-9 * dt);
       if (Math.abs(e.vx) < 8) e.vx = 0;
@@ -420,11 +537,13 @@ export class SoloEnemies {
       const half = (e.state === "lunge" ? e.strikeHalfWidth : e.bodyHalfWidth) ?? t.halfWidth;
       if (!e.hidden && Math.abs(hero.x - x) < half && Math.abs(e.floorY + e.hopY - 20 - hero.y) < 45) {
         const extra = e.enraged ? 6 : 0;
-        hits.push({ damage: (e.state === "lunge" ? t.lungeDamage : t.contact) + extra, fromX: x });
+        const damage = (e.state === "lunge" ? t.lungeDamage : t.contact) + extra;
+        hits.push({ damage: e.moves ? Math.min(MAX_HIT, damage) : damage, fromX: x });
       }
     }
     this.moveShots(time, dt, hero, hits);
     this.moveWaves(time, dt, hero, hits);
+    this.hazards = this.hazards.filter(h => h.step(time, dt, hero, hits));
     return hits;
   }
 
@@ -592,6 +711,340 @@ export class SoloEnemies {
     return adx > t.reach ? e.dir * t.chase * (e.enraged ? 1.3 : 1) : 0;
   }
 
+  /**
+   * A guardian with its own move table (滬尾 onwards). Same frame as 安平's: meets the hero, swings with the level,
+   * calls for help (or splits) at half health, can be stunned in its lit zones; only the moves differ.
+   */
+  private bossWithMoves(e: SoloEnemy, time: number, hero: HeroState, sameLevel: boolean, highTide: boolean) {
+    const t = tuning.guardian;
+    const m = e.moves!;
+    const speed = m.speed ?? 1;
+    const dx = hero.x - e.body.x;
+    const adx = Math.abs(dx);
+    const engaged = sameLevel && hero.x > e.minX - 140 && hero.x < e.maxX + 140;
+    if (engaged && !e.engaged && !e.quiet) this.onNotice?.(e.engageNotice ?? `${e.name}擋住了去路！`);
+    e.engaged = e.engaged || engaged;
+    if (engaged && e.enraged !== highTide && !e.quiet) {
+      this.onNotice?.(highTide ? e.enrageNotice ?? `漲潮了！${e.name}變得更快、更兇` : e.calmNotice ?? `退潮了，${e.name}的力量減弱`);
+    }
+    e.enraged = highTide;
+    if (e.phase === 1 && e.hp <= e.maxHp / 2) {
+      e.phase = 2;
+      this.feel.hurtSound();
+      this.scene.cameras.main.shake(260, 0.01);
+      if (m.split) { this.split(e, time); return 0; }
+      this.onNotice?.(e.summonNotice ?? `${e.name}召來了幫手！`);
+      e.onSummon?.();
+    }
+    const pace = (e.phase === 2 ? 0.7 : 1) * (e.enraged ? 0.75 : 1);
+    if (time < e.stunUntil) return 0;
+    if (engaged && e.lights && time >= e.stunReadyAt && e.lights().some(z => e.body.x >= z.minX && e.body.x <= z.maxX)) {
+      const wasEnraged = e.enraged;
+      e.stunUntil = time + STUN_MS; e.stunReadyAt = e.stunUntil + STUN_COOLDOWN_MS;
+      e.state = "recover"; e.stateUntil = e.stunUntil; e.pending = undefined;
+      this.onNotice?.(e.stunNotice ?? `${e.name}被燈光照得睜不開眼！趁現在猛攻（傷害加倍）`);
+      this.feel.floatText(e.body.x, e.body.getTopCenter().y!, "暈眩！", "#ffe08a", 28);
+      m.onStun?.(wasEnraged);
+      return 0;
+    }
+    if (e.state === "windup") {
+      if (time < e.stateUntil) return 0;
+      this.release(e, time, hero, pace);
+      return 0;
+    }
+    if (e.state === "lunge") {
+      const [lo, hi] = this.limits(e);
+      if (time >= e.stateUntil || e.body.x <= lo || e.body.x >= hi) { e.state = "recover"; e.stateUntil = time + t.recover * pace; }
+      return e.dir * t.lunge * (e.enraged ? 1.15 : 1) * speed;
+    }
+    if (e.state === "recover") {
+      if (time >= e.stateUntil) e.state = engaged ? "chase" : "patrol";
+      return 0;
+    }
+    e.state = engaged ? "chase" : "patrol";
+    if (!engaged) return e.dir * t.patrol * speed;
+    const want: 1 | -1 = dx >= 0 ? 1 : -1;
+    // A shielded boss turns slowly (and not at all for a moment after a throw), so its back can be reached.
+    if (!m.frontGuard) e.dir = want;
+    else if (want !== e.dir && time >= e.turnAt) { e.dir = want; e.turnAt = time + 700; }
+    if (time >= e.nextActionAt && (!m.frontGuard || want === e.dir)) {
+      const move = this.pickMove(e, adx > t.reach);
+      e.pending = move; e.lastMove = move;
+      const windup = Math.max(MIN_WARNING_MS, moveLooks[move].windup * (e.enraged ? 0.9 : 1));
+      e.state = "windup"; e.stateUntil = time + windup;
+      e.nextActionAt = time + windup + 1500 * pace;
+      if (move === "mistBlink") this.startBlink(e, hero, windup);
+      return 0;
+    }
+    if (m.frontGuard && want !== e.dir) return 0;
+    return adx > t.reach ? e.dir * t.chase * (e.enraged ? 1.3 : 1) * speed : 0;
+  }
+
+  /** The next move: the list for this distance in turn, never the same move twice when there is a choice. */
+  private pickMove(e: SoloEnemy, far: boolean): BossMove {
+    const m = e.moves!;
+    const usable = (ids: SoloBossMoveId[]) => ids.filter(id => e.enraged || !m.enragedOnly?.includes(id));
+    let pool = usable(far ? m.far : m.near);
+    if (!pool.length) pool = usable(far ? m.near : m.far);
+    if (!pool.length) return "dash";
+    const fresh = pool.filter(id => id !== e.lastMove);
+    const from = fresh.length ? fresh : pool;
+    return from[e.moveTurn++ % from.length];
+  }
+
+  /** The wind-up is over: the move happens. */
+  private release(e: SoloEnemy, time: number, hero: HeroState, pace: number) {
+    const move = e.pending ?? "dash";
+    const recover = (ms: number) => { e.state = "recover"; e.stateUntil = time + ms * pace; };
+    const bump = (base: number) => Math.min(MAX_HIT, base + (e.enraged ? 4 : 0));
+    if (move === "dash") { e.state = "lunge"; e.stateUntil = time + tuning.guardian.lungeMs; return; }
+    if (move === "wave") { this.spawnWaves(e, time); e.strikeUntil = time + 320; recover(600); return; }
+    e.strikeUntil = time + 360;
+    if (move === "mistVolley") {
+      for (let i = 0; i < 3; i++) this.fireMistBall(e, time + i * 280, bump(10));
+      e.strikeUntil = time + 900;
+      recover(1000);
+    } else if (move === "mistBlink") {
+      this.mistPuff(e.body.x, e.floorY, 420);
+      e.body.x = e.blinkTo; e.vx = 0;
+      this.mistPuff(e.blinkTo, e.floorY, 520);
+      e.strikeUntil = 0;
+      // Out of the mist it throws soon, from the far side.
+      e.nextActionAt = time + 750;
+      recover(400);
+    } else if (move === "sackThrow") {
+      const count = e.phase === 2 || e.enraged ? 3 : 2;
+      for (const off of [0, -100, 100].slice(0, count)) {
+        const x = Phaser.Math.Clamp(hero.x + off, e.minX - 80, e.maxX + 80);
+        this.dropSack(x, e.floorY, time, bump(15));
+      }
+      // Just thrown: it can't turn round for a moment, so its back is open.
+      if (e.moves?.frontGuard) {
+        e.turnAt = time + 1800;
+        if (e.moves.openNotice && !e.quiet) this.onNotice?.(e.moves.openNotice);
+      }
+      recover(900);
+    } else if (move === "poleSweep") {
+      this.sweep(e, time, bump(16));
+      recover(800);
+    } else if (move === "embers") {
+      for (const off of [-110, 0, 110]) this.emberPatch(Phaser.Math.Clamp(hero.x + off, e.minX - 60, e.maxX + 60), e.floorY, time, 12);
+      recover(700);
+    } else if (move === "steam") {
+      this.steamColumn(hero.x, e.floorY, time, bump(15));
+      recover(700);
+    } else if (move === "logRoll") {
+      const count = e.phase === 2 || e.enraged ? 2 : 1;
+      for (let i = 0; i < count; i++) this.rollLog(e, time + i * 600, bump(15));
+      recover(900);
+    }
+  }
+
+  /** Mist blink: white mist where it stands and where it will come out, at the end of the arena away from the hero. */
+  private startBlink(e: SoloEnemy, hero: HeroState, windup: number) {
+    const [lo, hi] = this.limits(e);
+    e.blinkTo = Math.abs(hero.x - lo) > Math.abs(hero.x - hi) ? lo + 20 : hi - 20;
+    this.mistPuff(e.body.x, e.floorY, windup, true);
+    this.mistPuff(e.blinkTo, e.floorY, windup, true);
+  }
+
+  /** A low cloud of white mist on the floor (look only). `grow`: swells over its time, as a warning. */
+  private mistPuff(x: number, floorY: number, ms: number, grow = false) {
+    const s = this.scene;
+    const g = s.add.container(x, floorY).setDepth(9);
+    for (const [dx, dy, r] of [[-26, -10, 18], [0, -16, 24], [26, -10, 18], [-12, -30, 14], [14, -30, 14]]) g.add(s.add.circle(dx, dy, r, 0xeef7f8, 0.75));
+    g.setScale(grow ? 0.5 : 1.1).setAlpha(grow ? 0.6 : 0.85);
+    const end = s.time.now + ms;
+    s.tweens.add({ targets: g, scale: grow ? 1.25 : 1.6, alpha: grow ? 0.95 : 0, duration: ms });
+    this.hazards.push({ step: (time) => { if (time < end) return true; g.destroy(); return false; }, destroy: () => g.destroy() });
+  }
+
+  /** One mist ball, thrown at `at` from where the boss stands then; cut by a swing like the puppet's. */
+  private fireMistBall(e: SoloEnemy, at: number, damage: number) {
+    const s = this.scene;
+    const y = e.floorY - 34;
+    const ball = s.textures.exists(BOSS_FX.mistBall.key)
+      ? s.add.sprite(e.body.x, y, BOSS_FX.mistBall.key).setDepth(9)
+      : s.add.circle(e.body.x, y, 11, 0xdcefee, 0.9).setStrokeStyle(2, 0xffffff, 0.8).setDepth(9);
+    if (ball instanceof Phaser.GameObjects.Sprite && s.anims.exists(`${BOSS_FX.mistBall.key}-loop`)) ball.play(`${BOSS_FX.mistBall.key}-loop`);
+    ball.setVisible(false);
+    this.shots.push({ body: ball, vx: 210, until: at + 2800, damage, at, from: e });
+  }
+
+  /** A rice sack: its shadow shows 0.8 s before it lands, then it bursts. */
+  private dropSack(x: number, floorY: number, time: number, damage: number) {
+    const s = this.scene;
+    const landAt = time + 800;
+    const shadow = s.add.ellipse(x, floorY - 2, 56, 14, 0x1a1208, 0.35).setDepth(8);
+    s.tweens.add({ targets: shadow, alpha: 0.75, scaleX: 1.15, duration: 800 });
+    const sack = s.textures.exists(BOSS_FX.riceSack.key)
+      ? s.add.image(x, floorY - 300, BOSS_FX.riceSack.key).setOrigin(0.5, 36 / 40)
+      : s.add.rectangle(x, floorY - 300, 40, 32, 0xd9c08a).setOrigin(0.5, 1).setStrokeStyle(2, 0x6a4a28);
+    sack.setDepth(9).setVisible(false);
+    let landed = false;
+    const done = () => { shadow.destroy(); sack.destroy(); };
+    this.hazards.push({
+      step: (now, _dt, hero, hits) => {
+        if (!landed) {
+          // Falls in the last 0.25 s.
+          const p = (now - (landAt - 250)) / 250;
+          if (p >= 0) sack.setVisible(true).setY(floorY - 300 * (1 - Math.min(1, p)));
+          if (now < landAt) return true;
+          landed = true;
+          if (Math.abs(hero.x - x) < 36 && hero.y > floorY - 70 && hero.y < floorY + 10) hits.push({ damage, fromX: x });
+          this.scene.cameras.main.shake(90, 0.004);
+          this.burstSack(x, floorY);
+          done();
+        }
+        return false;
+      },
+      destroy: done
+    });
+  }
+
+  private burstSack(x: number, floorY: number) {
+    const s = this.scene;
+    const key = BOSS_FX.riceBurst.key;
+    if (s.textures.exists(key) && s.anims.exists(`${key}-once`)) {
+      const fx = s.add.sprite(x, floorY, key).setOrigin(0.5, 44 / 48).setDepth(9).play(`${key}-once`);
+      fx.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => fx.destroy());
+      return;
+    }
+    this.feel.burst(x, floorY - 12, 0xf2e2b0);
+  }
+
+  /** Pole sweep: for 0.3 s everything in front of the boss on the floor is hit; a jump or a dodge clears it. */
+  private sweep(e: SoloEnemy, time: number, damage: number) {
+    const s = this.scene;
+    // The pole reaches as far as the boss stands off for its close moves, so a sweep at close range can't simply miss.
+    const reach = Math.max((e.strikeHalfWidth ?? tuning.guardian.halfWidth) + 20, tuning.guardian.reach - 10);
+    const g = s.add.graphics().setDepth(10);
+    const end = time + 300;
+    let hit = false;
+    this.hazards.push({
+      step: (now, _dt, hero, hits) => {
+        const bx = e.body.x, y = e.floorY - 30;
+        g.clear().lineStyle(8, 0xe6c27a, 0.9 * Math.max(0, (end - now) / 300)).beginPath()
+          .arc(bx, y, reach, e.dir > 0 ? -0.9 : Math.PI - 0.5, e.dir > 0 ? 0.5 : Math.PI + 0.9, false).strokePath();
+        const dx = hero.x - bx;
+        if (!hit && dx * e.dir > -20 && Math.abs(dx) < reach && hero.y > e.floorY - 60 && hero.y < e.floorY + 10) { hit = true; hits.push({ damage, fromX: bx }); }
+        if (now < end) return true;
+        g.destroy(); return false;
+      },
+      destroy: () => g.destroy()
+    });
+  }
+
+  /** An ember patch: flickers harmlessly for 0.6 s, then burns anyone standing on it for 3 s, then goes out. */
+  private emberPatch(x: number, floorY: number, time: number, damage: number) {
+    const s = this.scene;
+    const key = BOSS_FX.ember.key;
+    const patch = s.textures.exists(key)
+      ? s.add.sprite(x, floorY, key).setOrigin(0.5, 1)
+      : s.add.rectangle(x, floorY, 60, 12, 0xff7a2a, 0.9).setOrigin(0.5, 1).setStrokeStyle(2, 0xffd08a);
+    if (patch instanceof Phaser.GameObjects.Sprite && s.anims.exists(`${key}-loop`)) patch.play(`${key}-loop`);
+    patch.setDepth(8).setAlpha(0.35);
+    const liveAt = time + 600, outAt = liveAt + 3000;
+    this.hazards.push({
+      step: (now, _dt, hero, hits) => {
+        if (now < liveAt) { patch.setAlpha(Math.floor(now / 100) % 2 ? 0.25 : 0.55); return true; }
+        if (now < outAt) {
+          patch.setAlpha(now > outAt - 500 ? (outAt - now) / 500 : 1);
+          if (Math.abs(hero.x - x) < 32 && onFloor(hero, floorY)) hits.push({ damage, fromX: x });
+          return true;
+        }
+        patch.destroy(); return false;
+      },
+      destroy: () => patch.destroy()
+    });
+  }
+
+  /** A steam column under the hero: bubbles for 0.7 s, then a jet of steam for 0.65 s that a jump does not clear. */
+  private steamColumn(x: number, floorY: number, time: number, damage: number) {
+    const s = this.scene;
+    const key = BOSS_FX.steam.key;
+    const art = s.textures.exists(key);
+    const col = art ? s.add.sprite(x, floorY, key, 0).setOrigin(0.5, 1) : s.add.rectangle(x, floorY, 30, 14, 0xf4fbff, 0.7).setOrigin(0.5, 1);
+    col.setDepth(9);
+    const blowAt = time + 700, endAt = blowAt + 650;
+    let blown = false, hit = false;
+    this.hazards.push({
+      step: (now, _dt, hero, hits) => {
+        if (now < blowAt) { col.setScale(1, 0.9 + Math.sin(now / 50) * 0.1); return true; }
+        if (!blown) {
+          blown = true; col.setScale(1);
+          if (col instanceof Phaser.GameObjects.Sprite && s.anims.exists(`${key}-erupt`)) col.play(`${key}-erupt`);
+          else if (col instanceof Phaser.GameObjects.Rectangle) col.setSize(40, 150);
+        }
+        if (!hit && Math.abs(hero.x - x) < 26 && hero.y > floorY - 165 && hero.y < floorY + 10) { hit = true; hits.push({ damage, fromX: x }); }
+        if (now < endAt) return true;
+        col.destroy(); return false;
+      },
+      destroy: () => col.destroy()
+    });
+  }
+
+  /** A log rolled from the boss toward the hero at `at`; jump over it. */
+  private rollLog(e: SoloEnemy, at: number, damage: number) {
+    const s = this.scene;
+    const key = BOSS_FX.log.key;
+    const log = s.textures.exists(key)
+      ? s.add.image(e.body.x, e.floorY - 30, key).setDisplaySize(56, 56)
+      : s.add.circle(e.body.x, e.floorY - 26, 26, 0x8a6a48).setStrokeStyle(3, 0xd8b98a);
+    log.setDepth(9).setVisible(false);
+    let vx = 0, hit = false;
+    const endAt = at + 2600;
+    this.hazards.push({
+      step: (now, dt, hero, hits) => {
+        if (now < at) return true;
+        if (!vx) {
+          // Rolls out from in front of the boss, toward wherever the hero is now.
+          const dir = hero.x >= e.body.x ? 1 : -1;
+          vx = dir * 320;
+          log.setPosition(e.body.x + dir * 30, log.y).setVisible(true);
+        }
+        log.x += vx * dt;
+        log.rotation += (vx / 28) * dt;
+        if (!hit && Math.abs(log.x - hero.x) < 30 && onFloor(hero, e.floorY)) { hit = true; hits.push({ damage, fromX: log.x - Math.sign(vx) }); }
+        const w = this.scene.physics.world.bounds;
+        if (now < endAt && log.x > w.left - 40 && log.x < w.right + 40) return true;
+        log.destroy(); return false;
+      },
+      destroy: () => log.destroy()
+    });
+  }
+
+  /**
+   * Split at half health: the boss breaks into two pieces that share what health it had left (rounded down),
+   * run faster and only dash. The boss counts as beaten (its onDefeat runs) once both pieces are down.
+   */
+  private split(e: SoloEnemy, time: number) {
+    const sp = e.moves!.split!;
+    const each = Math.floor(Math.max(0, e.hp) / 2);
+    this.onNotice?.(sp.notice);
+    e.state = "dead";
+    e.bar.clear(); e.label.setVisible(false); e.alert.setVisible(false);
+    this.feel.burst(e.body.x, e.body.getCenter().y!, tuning.guardian.color);
+    this.scene.tweens.add({ targets: e.body, alpha: 0, duration: 260, onComplete: () => e.body.setVisible(false) });
+    if (each < 1) { e.onDefeat?.(); return; }
+    let left = 2;
+    for (const off of [-60, 60]) {
+      const x = Phaser.Math.Clamp(e.body.x + off, e.minX, e.maxX);
+      const made = sp.make(x);
+      const piece = this.add({
+        kind: "guardian", name: sp.name, body: made.body, hp: each, minX: e.minX, maxX: e.maxX, floorY: e.floorY,
+        lights: e.lights, stunNotice: e.stunNotice?.split(e.name).join(sp.name), poses: made.poses, bodyHalfWidth: made.bodyHalfWidth, strikeHalfWidth: made.strikeHalfWidth,
+        moves: { far: ["dash"], near: ["dash"], speed: 1.35 },
+        onDefeat: () => { left--; if (left === 0) e.onDefeat?.(); }
+      });
+      piece.phase = 2; piece.engaged = true; piece.quiet = true; piece.enraged = e.enraged;
+      piece.dir = off > 0 ? 1 : -1;
+      piece.vx = piece.dir * 260;
+      piece.nextActionAt = time + 900 + (off > 0 ? 600 : 0);
+      piece.stunReadyAt = time + 1500;
+    }
+  }
+
   /** Floats on its own: chases a hero in sight, otherwise heads for a lit lamp, otherwise drifts round home. */
   private wisp(e: SoloEnemy, time: number, dt: number, hero: HeroState) {
     const t = tuning.wisp;
@@ -670,6 +1123,17 @@ export class SoloEnemies {
 
   private moveShots(time: number, dt: number, hero: HeroState, hits: HeroHit[]) {
     this.shots = this.shots.filter(s => {
+      if (s.at !== undefined) {
+        if (time < s.at) return true;
+        // Thrown now, from where the boss stands, toward the hero.
+        const from = s.from!;
+        if (from.state === "dead") { s.body.destroy(); return false; }
+        const dir = hero.x >= from.body.x ? 1 : -1;
+        s.body.setPosition(from.body.x + dir * 24, s.body.y).setVisible(true);
+        if (s.body instanceof Phaser.GameObjects.Sprite) s.body.setFlipX(dir < 0);
+        s.vx = dir * Math.abs(s.vx);
+        s.at = undefined;
+      }
       s.body.x += s.vx * dt;
       const hit = Math.abs(s.body.x - hero.x) < 18 && Math.abs(s.body.y - hero.y) < 28;
       if (hit) hits.push({ damage: s.damage, fromX: s.body.x - Math.sign(s.vx) });
@@ -709,7 +1173,19 @@ export class SoloEnemies {
         continue;
       }
       const stunned = time < e.stunUntil;
-      const damage = stunned ? o.damage * 2 : o.damage;
+      // A shielded boss takes a blow from the front on its boards unless it is stunned.
+      if (e.moves?.frontGuard && !stunned && Math.sign(hx - e.body.x) === e.dir) {
+        e.vx = facing * o.knock * 0.2;
+        this.feel.impact(e.body.x + e.dir * 20, e.body.getCenter().y!, false);
+        this.feel.floatText(e.body.x, e.body.y - 20, "木板擋住了！", "#cfe3ea", 20);
+        if (!e.guardWarned && e.moves.guardNotice) { e.guardWarned = true; this.onNotice?.(e.moves.guardNotice); }
+        continue;
+      }
+      // In dark mist a blow only half lands (stunned or not, the mist is the point).
+      const dim = !!e.moves?.dimZones?.().some(z => e.body.x >= z.minX && e.body.x <= z.maxX);
+      if (dim && !e.dimWarned && e.moves?.dimNotice) this.onNotice?.(e.moves.dimNotice);
+      if (e.moves?.dimZones) e.dimWarned = dim;
+      const damage = (stunned ? o.damage * 2 : o.damage) * (dim ? 0.5 : 1);
       hits++;
       e.hp -= damage;
       e.hitAt = time + 90;
@@ -723,6 +1199,7 @@ export class SoloEnemies {
       if (e.hp <= 0) { kills++; this.defeat(e); }
     }
     this.shots = this.shots.filter(s => {
+      if (s.at !== undefined) return true;
       const dx = s.body.x - hx;
       if (Math.abs(s.body.y - hy) > 50 || dx * facing < -15 || Math.abs(dx) > o.range) return true;
       hits++;
@@ -738,7 +1215,8 @@ export class SoloEnemies {
   clearProjectiles() {
     for (const s of this.shots) s.body.destroy();
     for (const w of this.waves) w.body.destroy();
-    this.shots = []; this.waves = [];
+    for (const h of this.hazards) h.destroy();
+    this.shots = []; this.waves = []; this.hazards = [];
   }
 
   private defeat(e: SoloEnemy) {
@@ -768,6 +1246,8 @@ export class SoloEnemies {
     const body = e.body;
     const warn = e.state === "windup";
     const waveWarn = warn && e.kind === "guardian" && e.pending === "wave";
+    // Bosses with a move table: each move has its own word and colours (see moveLooks).
+    const look = warn && e.moves && e.pending ? moveLooks[e.pending] : undefined;
     const stunned = time < e.stunUntil;
     if (body instanceof Phaser.GameObjects.Sprite) {
       body.setFlipX((e.dir > 0) === e.facesLeft);
@@ -780,6 +1260,7 @@ export class SoloEnemies {
         if (body.anims.currentAnim?.key !== key) body.play(key);
       }
       if (time < e.hitAt) body.setTintFill(0xffffff);
+      else if (look) body.setTint(look.flash[Math.floor(time / 90) % 2 ? 0 : 1]);
       else if (warn) body.setTint(Math.floor(time / 90) % 2 ? (waveWarn ? 0x4ad8ff : 0xff4a4a) : (waveWarn ? 0xc8f4ff : 0xffb0a0));
       else if (stunned) body.setTint(Math.floor(time / 160) % 2 ? 0xffe08a : 0xfff4c8);
       else if (e.enraged) body.setTint(0x9fc4ff);
@@ -792,7 +1273,8 @@ export class SoloEnemies {
     // Keep the name, bar and alert inside the level when the body stands near its edge.
     const cam = this.scene.cameras.main.getBounds(), half = Math.max(27, e.label.width / 2) + 2;
     const tagX = Phaser.Math.Clamp(body.x, cam.left + half, Math.max(cam.left + half, cam.right - half));
-    e.alert.setText(stunned ? "暈" : waveWarn ? "跳！" : "!").setColor(stunned ? "#ffe08a" : waveWarn ? "#8defff" : "#ff6a5f").setVisible(warn || stunned).setPosition(tagX, top - 48);
+    if (look && !stunned) e.alert.setText(look.alert).setColor(look.color).setVisible(look.alert !== "").setPosition(tagX, top - 48);
+    else e.alert.setText(stunned ? "暈" : waveWarn ? "跳！" : "!").setColor(stunned ? "#ffe08a" : waveWarn ? "#8defff" : "#ff6a5f").setVisible(warn || stunned).setPosition(tagX, top - 48);
     e.label.setPosition(tagX, top - 28).setVisible(!e.hidden);
     if (e.hidden) { e.bar.clear(); return; }
     e.bar.clear().fillStyle(0x172e31).fillRect(tagX - 27, top - 15, 54, 7);

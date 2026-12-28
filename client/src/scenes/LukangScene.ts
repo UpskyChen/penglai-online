@@ -367,8 +367,15 @@ export class LukangScene extends SoloLevelScene {
   private spawnBoss() {
     const art = this.bossArt(LUKANG_BOSS_ART, 3060, Y.ground);
     const body = art?.body ?? this.add.rectangle(3060, Y.ground, 64, 60, 0x8a6239).setStrokeStyle(3, 0xf0dfb4);
-    this.foes.add({ kind: "guardian", name: "貨棧巡弋者", body, hp: 30, minX: 2930, maxX: 3180, floorY: Y.ground, ...art?.fit,
+    const name = "貨棧巡弋者";
+    this.foes.add({ kind: "guardian", name, body, hp: 30, minX: 2930, maxX: 3180, floorY: Y.ground, ...art?.fit,
       lights: () => DITCHES,
+      engageNotice: `${name}：「躲影子！」會丟米包，離開地上的影子；「!」會揮扁擔，跳或閃。正面有木板擋刀，繞到背後打`,
+      moves: {
+        far: ["sackThrow"], near: ["poleSweep", "sackThrow"], frontGuard: true,
+        guardNotice: `${name}的正面有木板擋著！引牠進淤泥溝，或趁牠丟完米包繞到背後打`,
+        openNotice: `${name}丟完米包轉不過身，快繞到背後打！`
+      },
       stunNotice: "貨棧巡弋者陷進淤泥拔不出腳！趁現在猛攻（傷害加倍）",
       summonNotice: "貨棧巡弋者敲響木箱，叫來了貨棧鼠！",
       onSummon: () => { this.spawnRat(2960, 2930, 3180, Y.ground); this.spawnRat(3160, 2930, 3180, Y.ground); },

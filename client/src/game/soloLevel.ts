@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { TouchControls, type TouchAction } from "./touchControls";
-import { bossPoses, createBossArtAnims, createSoloCombatAnims, playHeroPose, preloadBossArt, preloadSoloCombat, SoloCombatFeel, SoloEnemies, type HeroPose, type SoloBossArt, type SoloEnemyPoses } from "./soloCombat";
+import { bossPoses, createBossArtAnims, createBossFxAnims, createSoloCombatAnims, playHeroPose, preloadBossArt, preloadBossFx, preloadSoloCombat, SoloCombatFeel, SoloEnemies, type HeroPose, type SoloBossArt, type SoloEnemyPoses } from "./soloCombat";
 import { clearSoloSaves, exportSoloSaves, importSoloSaves, parseSoloSaves } from "./soloSaveCode";
 
 /**
@@ -215,6 +215,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     for (const [key, path] of this.level.images) this.load.image(key, SOLO_ASSET + path);
     this.load.image(SOLO_SAILBOAT[0], SOLO_ASSET + SOLO_SAILBOAT[1]);
     for (const art of this.level.bosses ?? []) preloadBossArt(this, SOLO_ASSET, art);
+    // The move effects go with the P11 bosses (安平 has none and loads nothing new).
+    if (this.level.bosses?.length) preloadBossFx(this, SOLO_ASSET);
     preloadSoloCombat(this, import.meta.env.BASE_URL);
   }
 
@@ -238,6 +240,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
       if (end >= 0 && !this.anims.exists(`${key}-idle`)) this.anims.create({ key: `${key}-idle`, frames: this.anims.generateFrameNumbers(key, { start: 0, end }), frameRate: 5, repeat: -1 });
     }
     for (const art of L.bosses ?? []) createBossArtAnims(this, art);
+    if (L.bosses?.length) createBossFxAnims(this);
     this.buildWorld();
     this.hero = this.physics.add.sprite(this.spawnX(), this.spawnY(), "solo-player").setDisplaySize(56, 56).setDepth(8);
     this.hero.setSize(25, 44).setOffset(27, 25).setCollideWorldBounds(true).setVisible(false);
