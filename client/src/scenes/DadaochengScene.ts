@@ -639,7 +639,8 @@ export class DadaochengScene extends SoloLevelScene {
         break;
       case "upShip":
         this.award(id);
-        this.show("下一站：艋舺（約 1915）", "往上游的船班要到艋舺。\n缺料單上寫著，木料要去艋舺的木料行調。\n\n艋舺關卡製作中，敬請期待。\n大稻埕的任務、茶樣罐與金幣都已保存，可以留下來繼續探索。\n\n船班與航程是遊戲情節。");
+        this.show("下一站：艋舺（約 1915）", "往上游的船班要到艋舺。\n缺料單上寫著，木料要去艋舺的木料行調。\n\n大稻埕的任務、茶樣罐與金幣都已保存，之後也能搭阿水的船回來。\n\n船班與航程是遊戲情節。");
+        this.dialogButton("開船前往艋舺", 330, 372, () => { this.feel.clear(); this.scene.start("MongaSolo"); });
         break;
     }
   }
