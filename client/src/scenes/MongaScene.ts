@@ -143,6 +143,7 @@ const STEPS: SoloStep[] = [
 
 const MONGA: SoloLevelConfig = {
   sceneKey: "MongaSolo",
+  urlLevel: "monga",
   saveKey: "penglai-monga-solo-v1",
   width: 3000,
   height: 720,
@@ -158,7 +159,6 @@ const MONGA: SoloLevelConfig = {
   tide: { period: 36000, lowMs: 24000, lowY: 690, highY: 550 },
   rankLimits: RANK_LIMITS,
   steps: STEPS,
-  idlePrompt: "沿著河岸往右，木料行在碼頭邊",
   keyHint: "A/D 移動 · W/空白 跳躍 · E 互動／扛放木料 · K 攻擊 · J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音"
 };
 
@@ -219,7 +219,8 @@ export class MongaScene extends SoloLevelScene {
     this.add.rectangle(0, Y.ground + 24, 450, 720 - Y.ground, 0x205b66, 0.6).setOrigin(0).setDepth(-8);
     this.add.rectangle(SHOAL.minX, Y.sand + 24, SHOAL.maxX - SHOAL.minX, 720 - Y.sand, 0x8a7a58, 0.9).setOrigin(0).setDepth(-8);
     this.add.rectangle(BRIDGE.minX, Y.ground + 24, BRIDGE.maxX - BRIDGE.minX, 720 - Y.ground, 0x205b66, 0.6).setOrigin(0).setDepth(-8);
-    this.add.text(30, 120, "艋舺・對不上的木料", { fontFamily: font, fontSize: "34px", color: "#f2d5a0", stroke: "#102a2e", strokeThickness: 5 });
+    // Shown as a fading banner (it used to be painted on the map, under the HUD).
+    this.showTitle("艋舺・對不上的木料");
     this.add.text(32, 170, "約 1915 年｜淡水河岸的木料行", { fontFamily: font, fontSize: "18px", color: "#bad6cd", stroke: "#102a2e", strokeThickness: 4 });
     this.drawBoat(70, Y.ground + 30);
     this.building(470, 1090, Y.ground, 220, 0x7a5a3a, "木料倉");
@@ -517,7 +518,7 @@ export class MongaScene extends SoloLevelScene {
     if (this.challenge) { this.notify("計時挑戰開始！穿過木料倉和淺灘岸，擊退棧橋上的漂木怪，再到阿澈那裡停錶"); return; }
     if (!this.has("intro")) {
       this.award("intro");
-      this.show("艋舺（約 1915）・對不上的木料", `你帶著大稻埕的茶箱缺料單（單據 4/6）來到艋舺。茶行缺的封箱木板，要在這裡調。\n阿水的船停在河岸碼頭。往右走，找木料行掌櫃。\n\n左上角的步驟清單會一直告訴你下一步；地圖各處藏著 3 枚印記。\n年代背景取材自史料；角色、貨單、怪物與機關為虛構。\n\n${this.ui("按 E 或 Esc 關閉", "點一下畫面關閉")}。進度會自動儲存在這個瀏覽器。`);
+      this.show("艋舺（約 1915）・對不上的木料", `你帶著大稻埕的茶箱缺料單（單據 4/6）來到艋舺。茶行缺的封箱木板，要在這裡調。\n阿水的船停在河岸碼頭。往右走，找木料行掌櫃。\n\n左上角的步驟清單會一直告訴你下一步；地圖各處藏著 3 枚印記。\n年代背景取材自史料；角色、貨單、怪物與機關為虛構。\n\n這是單機網頁版：進度會自動儲存在這個瀏覽器，${this.ui("按 Q 開筆記", "點「筆記」")}可以備份存檔。`);
     }
   }
   protected hudText(low: boolean, warning: boolean) {
@@ -610,7 +611,7 @@ export class MongaScene extends SoloLevelScene {
           this.show("木料行掌櫃｜茶箱缺料單", `「大稻埕茶行又催了？箱板的尺寸寫得清清楚楚，倉裡的料就是對不上。」\n他把缺料單上的三種料抄成貨單給你：\n${ITEMS.map(it => `・${it.name}　${sizeText(it.size)}`).join("\n")}\n「你幫我拿量尺一堆一堆量。木料倉就在右邊，第二堆在料架上層。」`);
           break;
         }
-        this.show("木料行掌櫃", !this.has("measured") ? `貨單上三種料，還有 ${3 - this.measuredCount()} 堆沒量。${this.ui("按 Q", "點「筆記」")}可以看步驟。`
+        this.show("木料行掌櫃", !this.has("measured") ? `貨單上三種料，還有 ${3 - this.measuredCount()} 堆沒量。${this.ui("按 Q ", "點「筆記」")}可以看步驟。`
           : !this.has("tablet") ? "等河水退了，下淺灘把木排上的木牌拿回來。"
             : !this.has("joined") ? "木牌拿到了？好。料要送去工坊，先把斷掉的棧橋修好。"
               : !this.has("delivered") ? "料捆好了，在棧橋頭。扛過去給阿澈。" : "茶箱板有著落了，大稻埕那邊可以交貨了。");

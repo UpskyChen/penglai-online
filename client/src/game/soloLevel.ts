@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { TouchControls, type TouchAction } from "./touchControls";
 import { createSoloCombatAnims, playHeroPose, preloadSoloCombat, SoloCombatFeel, SoloEnemies, type HeroPose } from "./soloCombat";
+import { clearSoloSaves, exportSoloSaves, importSoloSaves, parseSoloSaves } from "./soloSaveCode";
 
 /**
  * Shared base for the standalone (single-player) levels.
@@ -31,11 +32,16 @@ export interface SoloStep { flag: string; label: string; hint: string }
 
 export const SOLO_RANKS = ["S", "A", "B"] as const;
 export type SoloRank = typeof SOLO_RANKS[number];
+/** The dialog box: its top edge, the lowest its bottom edge may go, and how far up it may move for a long text. */
+const DIALOG_TOP = 100, DIALOG_MAX_BOTTOM = 528, DIALOG_MIN_TOP = 16, DIALOG_MIN_HEIGHT = 340;
+
 /** [max seconds, max hits] for S and A. */
 export interface SoloRankLimits { S: readonly [number, number]; A: readonly [number, number] }
 
 export interface SoloLevelConfig {
   sceneKey: string;
+  /** The `?level=` value that opens this level; written into the address bar on entry, so a reload stays here. */
+  urlLevel: string;
   saveKey: string;
   width: number;
   height: number;
@@ -64,8 +70,6 @@ export interface SoloLevelConfig {
    * give the HUD and the notes their wording from the same list. Steps go done in order: flags only ever get added.
    */
   steps?: SoloStep[];
-  /** Prompt shown when no spot is near. */
-  idlePrompt: string;
   keyHint: string;
 }
 
@@ -106,6 +110,23 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected runCheckpoint = 0;
   protected tagArt = new Map<number, Phaser.GameObjects.Graphics>();
   protected dialogConfirm?: () => void;
+  /** The open dialog's box, body text and close hint, so the box can grow to fit what is inside. */
+  private dialogBg?: Phaser.GameObjects.Rectangle;
+  private dialogBody?: Phaser.GameObjects.Text;
+  private dialogHint?: Phaser.GameObjects.Text;
+  /** True while the "back at the checkpoint" dialog is open: the safe time starts when it closes. */
+  private respawnGrace = false;
+  /** True while the open dialog (the notes) offers the save backup; B opens it. */
+  private dialogBackup = false;
+  /** The level's name, shown as a banner once the opening dialog is closed. */
+  private pendingTitle?: string;
+  /**
+   * Bumped when a save code is imported or progress is cleared. Each level keeps its progress in memory across
+   * visits; a level whose epoch is behind drops that copy and reads the browser save again.
+   */
+  private static saveEpoch = 0;
+  private static restartNotice = "";
+  private epoch = 0;
   protected tide = 0;
   protected storageMessage = "";
   protected water?: Phaser.GameObjects.Rectangle;
@@ -123,6 +144,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected taps = new Set<TouchAction>();
   /** A tap outside the dialog's own buttons closes it on the next update, like E. */
   protected tapClose = false;
+  /** Set by a dialog link's tap, so the same tap is not read as a tap outside the (new) dialog. */
+  private linkTapped = false;
   private readonly unlockAudio = () => this.feel.audio.unlock();
 
   constructor(level: SoloLevelConfig) {
@@ -171,7 +194,9 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     this.comboStep = 0; this.comboAt = 0; this.swingUntil = 0; this.dodgeUntil = 0; this.dodgeReadyAt = 0;
     this.knockedUntil = 0; this.ghostAt = 0; this.chainHits = 0; this.chainAt = 0;
     this.tide = 0; this.tideClock = 0; this.waterY = this.level.tide.lowY; this.submergedMs = 0; this.noticeUntil = 0;
-    this.dialog = undefined; this.dialogConfirm = undefined; this.stepPanel = undefined;
+    this.dialog = undefined; this.dialogConfirm = undefined; this.stepPanel = undefined; this.respawnGrace = false;
+    this.dialogBg = undefined; this.dialogBody = undefined; this.dialogHint = undefined; this.dialogBackup = false;
+    this.pendingTitle = undefined;
     this.labels.clear(); this.markers.clear(); this.tagArt.clear();
   }
 
@@ -185,6 +210,11 @@ export abstract class SoloLevelScene extends Phaser.Scene {
 
   create() {
     const L = this.level;
+    this.markAddress();
+    if (this.epoch !== SoloLevelScene.saveEpoch) {
+      this.epoch = SoloLevelScene.saveEpoch;
+      this.progress = { version: 1, flags: [], gold: 0, checkpoint: L.startCheckpoint };
+    }
     this.readSave();
     this.physics.world.setBounds(0, 0, L.width, L.height);
     this.cameras.main.setBounds(0, 0, L.width, L.height).setBackgroundColor(0x163b44);
@@ -202,7 +232,7 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     playHeroPose(this.heroArt, "idle", "solo-player");
     this.physics.add.collider(this.hero, this.platforms);
     this.cameras.main.startFollow(this.hero, true, 0.12, 0.12, -180, 30);
-    this.keys = this.input.keyboard!.addKeys("A,D,W,E,F,K,J,L,Q,R,M,SHIFT,ESC,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = this.input.keyboard!.addKeys("A,D,W,E,F,K,J,L,Q,R,M,B,SHIFT,ESC,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
     for (const s of L.spots) {
       // Every spot stands on a floor whose top is 40 px below the spot's y.
       const a = L.spotArt[s.id];
@@ -232,9 +262,12 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     this.hud = this.add.text(18, 12, "", { fontFamily: soloFont, fontSize: "17px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setScrollFactor(0).setDepth(30);
     this.prompt = this.add.text(480, 493, "", { fontFamily: soloFont, fontSize: "18px", color: "#fff0cc", backgroundColor: "#102a2e", padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(30);
     this.comboText = this.add.text(940, 70, "", { fontFamily: soloFont, fontSize: "30px", color: "#ffd36d", stroke: "#102a2e", strokeThickness: 5 }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(30);
-    this.notice = this.add.text(480, 100, "", { fontFamily: soloFont, fontSize: "20px", color: "#ffe6a8", backgroundColor: "#102a2e", padding: { x: 14, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(40).setVisible(false);
+    // Above the dialog (100), so a notice such as the mute toggle still shows while the notes are open.
+    // Right of the HUD's column (tide and fire bars, step list) and below the HUD, so it covers neither.
+    this.notice = this.add.text(640, 110, "", { fontFamily: soloFont, fontSize: "20px", color: "#ffe6a8", backgroundColor: "#102a2e", padding: { x: 14, y: 8 }, align: "center", wordWrap: { width: 520 } }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(110).setVisible(false);
     if (L.steps) this.stepPanel = this.add.text(18, 0, "", { fontFamily: soloFont, fontSize: "14px", color: "#e2eadd", backgroundColor: "rgba(16, 42, 46, 0.85)", padding: { x: 10, y: 6 }, lineSpacing: 3 }).setScrollFactor(0).setDepth(30);
-    this.keyHint = this.add.text(18, 463, L.keyHint, { fontFamily: soloFont, fontSize: "14px", color: "#bad6cd" }).setScrollFactor(0).setDepth(30);
+    // A dark strip behind the key list, so it stays readable over pale water and sand.
+    this.keyHint = this.add.text(18, 460, L.keyHint, { fontFamily: soloFont, fontSize: "14px", color: "#d4e6df", backgroundColor: "rgba(10, 28, 30, 0.78)", padding: { x: 8, y: 4 } }).setScrollFactor(0).setDepth(30);
     this.updateLabels();
     this.input.keyboard!.on("keydown-ESC", () => this.closeDialog());
     this.touch = new TouchControls(this, soloFont, () => {
@@ -243,15 +276,41 @@ export abstract class SoloLevelScene extends Phaser.Scene {
       this.prompt.setFontSize(22).setY(512);
     });
     this.input.on("pointerdown", (_p: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
+      // A dialog link may already have swapped in a new dialog during this tap; that tap must not close it.
+      if (this.linkTapped) { this.linkTapped = false; return; }
       if (this.touch.enabled && this.dialog && !over.some(o => this.dialog!.exists(o))) this.tapClose = true;
     });
     // First touch unlocks sound on phones (iOS stays silent otherwise). Desktop mouse and keys are untouched.
     window.addEventListener("touchend", this.unlockAudio, { passive: true });
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => window.removeEventListener("touchend", this.unlockAudio));
+    // Fill the HUD before the opening dialog, which stops update() from drawing it.
+    this.refreshHud();
+    this.prompt.setVisible(false);
+    document.getElementById("boot-loading")?.remove();
     this.onReady();
+    if (SoloLevelScene.restartNotice) { this.notify(SoloLevelScene.restartNotice); SoloLevelScene.restartNotice = ""; }
+  }
+
+  /** Keep `?level=` in the address bar on this level, so a reload after moving on doesn't go back to the old one. */
+  private markAddress() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("level") === this.level.urlLevel) return;
+      url.searchParams.set("level", this.level.urlLevel);
+      window.history.replaceState(window.history.state, "", url);
+    } catch { /* An address that can't be rewritten only means a reload starts at the default level. */ }
   }
 
   // ---- Helpers for levels ----
+  /** The level's name as a banner in the middle of the screen; it shows after the opening dialog and fades out. */
+  protected showTitle(text: string) { this.pendingTitle = text; }
+  private drawTitle() {
+    const text = this.pendingTitle;
+    if (!text) return;
+    this.pendingTitle = undefined;
+    const t = this.add.text(480, 200, text, { fontFamily: soloFont, fontSize: "36px", color: "#f2d5a0", stroke: "#102a2e", strokeThickness: 6 }).setOrigin(0.5).setScrollFactor(0).setDepth(35);
+    this.tweens.add({ targets: t, alpha: 0, delay: 2200, duration: 900, onComplete: () => t.destroy() });
+  }
   /** Pick the desktop or touch wording for a hint. */
   protected ui(keys: string, touch: string) { return this.touch?.enabled ? touch : keys; }
   /** True when a texture actually loaded (a failed load leaves no texture behind). */
@@ -282,6 +341,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected award(id: string, gold = 0) {
     if (this.has(id)) return;
     this.progress.flags.push(id); this.progress.gold += gold; this.save(); this.updateLabels();
+    // A reward usually comes with a dialog, which stops update(): redraw the HUD now so it shows the new count.
+    this.refreshHud();
   }
   protected readSave() {
     try {
@@ -295,19 +356,111 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   }
   protected updateLabels() {
     for (const s of this.level.spots) {
-      this.labels.get(s.id)?.setText(`${s.label}${this.has(s.id) ? " ✓" : ""}`).setVisible(this.shown(s) && !s.hideLabel);
+      this.labels.get(s.id)?.setText(`${this.spotLabel(s)}${this.has(s.id) ? " ✓" : ""}`).setVisible(this.shown(s) && !s.hideLabel);
       this.markers.get(s.id)?.setVisible(this.shown(s));
     }
   }
+  /** A spot's name tag and prompt wording. Levels may override it when a spot's job changes. */
+  protected spotLabel(s: SoloSpot) { return s.label; }
+  /** False keeps the E prompt off a spot for now (for example under water). */
+  protected promptReady(_s: SoloSpot) { return true; }
   protected show(title: string, body: string) {
-    this.closeDialog(); this.hero?.setVelocityX(0);
-    const bg = this.add.rectangle(480, 270, 850, 340, 0x102a2e, 0.98).setStrokeStyle(2, 0xd5b675);
-    const t = this.add.text(85, 125, title, { fontFamily: soloFont, fontSize: "26px", color: "#f2d5a0" });
-    const b = this.add.text(85, 176, body, { fontFamily: soloFont, fontSize: "19px", color: "#e2eadd", wordWrap: { width: 780 }, lineSpacing: 9 });
-    this.dialog = this.add.container(0, 0, [bg, t, b]).setScrollFactor(0).setDepth(100);
+    this.dropDialog(); this.hero?.setVelocityX(0);
+    const bg = this.add.rectangle(480, DIALOG_TOP, 850, DIALOG_MIN_HEIGHT, 0x102a2e, 0.98).setOrigin(0.5, 0).setStrokeStyle(2, 0xd5b675);
+    const t = this.add.text(85, DIALOG_TOP + 25, title, { fontFamily: soloFont, fontSize: "26px", color: "#f2d5a0" });
+    const b = this.add.text(85, DIALOG_TOP + 76, body, { fontFamily: soloFont, fontSize: "19px", color: "#e2eadd", wordWrap: { width: 780 }, lineSpacing: 9 });
+    // Every dialog says how to close it (touch: a tap anywhere outside its buttons, as in PR #7).
+    const hint = this.add.text(895, 0, this.ui("E／Esc 關閉", "點一下畫面關閉"), { fontFamily: soloFont, fontSize: "15px", color: "#a9c4ba" }).setOrigin(1, 1);
+    this.dialog = this.add.container(0, 0, [bg, t, b, hint]).setScrollFactor(0).setDepth(100);
+    this.dialogBg = bg; this.dialogBody = b; this.dialogHint = hint;
+    this.fitDialog();
+    this.prompt?.setVisible(false);
+    this.touch?.setInteractReady(false);
     this.physics.pause();
   }
-  protected closeDialog() { this.dialog?.destroy(true); this.dialog = undefined; this.dialogConfirm = undefined; this.tapClose = false; this.physics.resume(); }
+  /**
+   * Grow the box to hold everything in it: the body, and buttons a level placed below it. A long body first moves the
+   * box up, then gets smaller type, so the last line never falls out of the frame.
+   */
+  private fitDialog() {
+    const bg = this.dialogBg, body = this.dialogBody, hint = this.dialogHint, dialog = this.dialog;
+    if (!bg || !body || !hint || !dialog) return;
+    const bottom = () => this.dialogContentBottom();
+    const room = DIALOG_MAX_BOTTOM - DIALOG_MIN_TOP;
+    const need = () => bottom() + 36 - DIALOG_TOP;
+    for (const [size, gap] of [[17, 6], [15, 4]] as const) if (need() > room) body.setFontSize(size).setLineSpacing(gap);
+    const height = Math.max(DIALOG_MIN_HEIGHT, need());
+    bg.setSize(850, height);
+    hint.setY(DIALOG_TOP + height - 10);
+    dialog.setY(-Math.min(Math.max(0, DIALOG_TOP + height - DIALOG_MAX_BOTTOM), DIALOG_TOP - DIALOG_MIN_TOP));
+  }
+  /** The lowest edge of what the open dialog holds (body, art, buttons), in the dialog's own coordinates. */
+  private dialogContentBottom() {
+    const dialog = this.dialog;
+    if (!dialog) return 0;
+    return Math.max(DIALOG_TOP, ...dialog.list.filter(o => o !== this.dialogBg && o !== this.dialogHint).map(o => {
+      const g = o as unknown as { y: number; displayHeight: number; originY: number };
+      return g.y + g.displayHeight * (1 - g.originY);
+    }));
+  }
+  /** A tappable button in the open dialog that F does not press (for dialogs with several actions). */
+  private dialogLink(text: string, x: number, y: number, size: number, action: () => void) {
+    const b = this.add.text(x, y, `[ ${text} ]`, { fontFamily: soloFont, fontSize: `${size}px`, color: "#f2d5a0", backgroundColor: "#35524c", padding: { x: 14, y: 9 } }).setInteractive({ useHandCursor: true });
+    b.on("pointerdown", () => { this.linkTapped = true; action(); });
+    this.addToDialog(b);
+    return b;
+  }
+  // ---- Save backup (from the notes) ----
+  private addBackupButton() {
+    if (!this.dialog) return;
+    this.dialogLink(`存檔備份${this.ui("（B）", "")}`, 85, this.dialogContentBottom() + 14, 18, () => this.openBackup());
+    this.dialogBackup = true;
+  }
+  private openBackup() {
+    this.show("存檔備份", "存檔碼會把這個瀏覽器裡所有關卡的進度打包成一串文字。\n換手機或電腦時：在原本的裝置按「匯出存檔碼」，把整串複製下來；到新裝置按「貼上存檔碼」。\n「清除進度」會讓所有關卡從頭開始，要連按兩次才會清除。");
+    const y = this.dialogContentBottom() + 20;
+    this.dialogLink("匯出存檔碼", 85, y, 22, () => this.exportSaves());
+    this.dialogLink("貼上存檔碼", 315, y, 22, () => this.importSaves());
+    let armed = false;
+    const clear = this.dialogLink("清除進度", 545, y, 22, () => {
+      if (!armed) { armed = true; clear.setText("[ 再按一次確認清除 ]").setBackgroundColor("#7a2a22"); return; }
+      try { clearSoloSaves(); } catch { this.show("無法清除", "這個瀏覽器不讓遊戲改動儲存空間，進度沒有改變。"); return; }
+      this.restartFromSaves("所有關卡的進度已清除，從頭開始");
+    });
+  }
+  private exportSaves() {
+    let result: { code: string; levels: number };
+    try { result = exportSoloSaves(); } catch { this.show("無法匯出", "這個瀏覽器不讓遊戲讀取儲存空間，所以沒有存檔可以匯出。"); return; }
+    if (!result.levels) { this.show("還沒有存檔", "這個瀏覽器裡還沒有任何關卡的進度可以匯出。"); return; }
+    navigator.clipboard?.writeText(result.code).then(() => this.notify("存檔碼已複製"), () => {});
+    window.prompt(`存檔碼（${result.levels} 關的進度）：整串複製，存到記事本或傳給自己。`, result.code);
+  }
+  private importSaves() {
+    const raw = window.prompt("貼上存檔碼（會取代這個瀏覽器裡所有關卡的進度）：", "");
+    if (raw === null || !raw.trim()) return;
+    const saves = parseSoloSaves(raw);
+    if (!saves) { this.show("存檔碼不對", "這串文字不是有效的存檔碼，進度沒有改變。\n請確認整串都有複製到（開頭是 PL1.）。"); return; }
+    try { importSoloSaves(saves); } catch { this.show("無法匯入", "這個瀏覽器不讓遊戲寫入儲存空間，進度沒有改變。"); return; }
+    this.restartFromSaves(`已匯入 ${Object.keys(saves).length} 關的進度`);
+  }
+  /** Every level drops its in-memory progress and reads the browser save again; this one restarts now. */
+  private restartFromSaves(message: string) {
+    SoloLevelScene.saveEpoch++;
+    SoloLevelScene.restartNotice = message;
+    this.closeDialog();
+    this.feel.clear();
+    this.scene.restart();
+  }
+  /** Take the dialog off the screen without counting it as closed (another one replaces it). */
+  private dropDialog() {
+    this.dialog?.destroy(true); this.dialog = undefined; this.dialogConfirm = undefined; this.tapClose = false;
+    this.dialogBg = undefined; this.dialogBody = undefined; this.dialogHint = undefined; this.dialogBackup = false;
+  }
+  protected closeDialog() {
+    if (!this.dialog) return;
+    this.dropDialog(); this.physics.resume();
+    if (this.respawnGrace) { this.respawnGrace = false; this.hurtAt = this.time.now + 2500; }
+  }
   /**
    * Put something into the open dialog. The dialog is pinned to the screen (scroll factor 0), but Phaser checks
    * taps against each child's own scroll factor, so a tappable child must be pinned too or a tap misses it
@@ -316,6 +469,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected addToDialog(...objects: Phaser.GameObjects.GameObject[]) {
     for (const o of objects) (o as unknown as Phaser.GameObjects.Components.ScrollFactor).setScrollFactor?.(0);
     this.dialog?.add(objects);
+    if (this.dialogHint) this.dialog?.bringToTop(this.dialogHint);
+    this.fitDialog();
   }
   /** A clickable button inside the open dialog; F does the same. */
   protected dialogButton(text: string, x: number, y: number, action: () => void) {
@@ -337,6 +492,14 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected stepList() {
     const next = this.currentStep();
     return (this.level.steps ?? []).map(s => `${this.has(s.flag) ? "✓" : s === next ? "▶" : "・"} ${this.stepLabel(s)}`).join("\n");
+  }
+  /** Redraw the HUD (and the step list) now, also while a dialog is open. An empty HUD hides its dark box. */
+  protected refreshHud() {
+    if (!this.hud?.active) return;
+    const low = this.tide < this.level.tide.lowMs;
+    const text = this.hudText(low, low && this.tide > this.level.tide.lowMs - 4000);
+    this.hud.setText(text).setVisible(text !== "");
+    this.drawStepPanel();
   }
   private drawStepPanel() {
     const steps = this.level.steps;
@@ -381,11 +544,14 @@ export abstract class SoloLevelScene extends Phaser.Scene {
   protected tagsDoneText() { return "遺落的貨籤全部找齊！額外獲得 30 金幣"; }
   protected respawn(reason = "手動返回檢查點") {
     this.hero.setPosition(this.spawnX(), this.spawnY()).setVelocity(0, 0);
-    this.hp = 100; this.hurtAt = this.time.now + 2500; this.submergedMs = 0;
+    this.hp = 100; this.submergedMs = 0;
     this.knockedUntil = 0; this.dodgeUntil = 0; this.swingUntil = 0;
     this.foes.clearProjectiles();
     this.heroArt.setPosition(this.hero.x, this.hero.y);
-    this.show("已返回檢查點", `${reason}\n\n回到${this.level.checkpoints[this.spawnX()] ?? "檢查點"}，體力已恢復。\n任務、藏物與金幣都保留，不扣獎勵。\n\n${this.ui("按 E 或 Esc 繼續", "點一下畫面繼續")}。`);
+    this.show("已返回檢查點", `${reason}\n\n回到${this.level.checkpoints[this.spawnX()] ?? "檢查點"}，體力已恢復。\n任務、藏物與金幣都保留，不扣獎勵。`);
+    // 2.5 s of safety, counted from when this dialog closes (it used to run out while the player was still reading).
+    this.respawnGrace = true; this.hurtAt = Number.POSITIVE_INFINITY;
+    this.refreshHud();
   }
 
   update(time: number, delta: number) {
@@ -394,6 +560,9 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     if (this.dialog) {
       // Taps made while a dialog is open (including the one that closes it) don't carry over.
       this.touch.frame(time);
+      if (Phaser.Input.Keyboard.JustDown(this.keys.M)) this.notify(this.feel.toggleMute() ? "音效已關閉（M 重新開啟）" : "音效已開啟");
+      if (this.dialogBackup && Phaser.Input.Keyboard.JustDown(this.keys.B)) { this.openBackup(); return; }
+      this.notice.setVisible(time < this.noticeUntil).setY(34);
       if (this.dialogConfirm && Phaser.Input.Keyboard.JustDown(this.keys.F)) { this.dialogConfirm(); return; }
       if (Phaser.Input.Keyboard.JustDown(this.keys.E) || this.tapClose) this.closeDialog();
       return;
@@ -416,7 +585,8 @@ export abstract class SoloLevelScene extends Phaser.Scene {
         this.waves.lineBetween(x, this.waterY + Math.sin(time / 350 + x / 35) * 3, x + 25, this.waterY + Math.sin(time / 350 + x / 35 + 1) * 3);
       }
     }
-    this.notice.setVisible(time < this.noticeUntil);
+    this.drawTitle();
+    this.notice.setVisible(time < this.noticeUntil).setY(this.hud.visible ? this.hud.getBottomLeft().y! + 10 : 12);
     const input = (this.keys.D.isDown || this.touch.held("right") ? 1 : 0) - (this.keys.A.isDown || this.touch.held("left") ? 1 : 0);
     if (Phaser.Input.Keyboard.JustDown(this.keys.M) || this.taps.has("mute")) this.notify(this.feel.toggleMute() ? this.ui("音效已關閉（M 重新開啟）", "音效已關閉（再點「靜音」開啟）") : "音效已開啟");
     if ((Phaser.Input.Keyboard.JustDown(this.keys.L) || Phaser.Input.Keyboard.JustDown(this.keys.SHIFT) || this.taps.has("dodge")) && time > this.dodgeReadyAt && time > this.knockedUntil) {
@@ -448,15 +618,16 @@ export abstract class SoloLevelScene extends Phaser.Scene {
     }
     this.pickTags();
     // Closest visible spot wins, so neighbouring spots don't shadow each other.
-    const near = L.spots.filter(s => this.shown(s) && Math.abs(s.x - this.hero.x) < 65 && Math.abs(s.y - this.hero.y) < 80)
+    const near = L.spots.filter(s => this.shown(s) && this.promptReady(s) && Math.abs(s.x - this.hero.x) < 65 && Math.abs(s.y - this.hero.y) < 80)
       .sort((a, b) => Math.abs(a.x - this.hero.x) - Math.abs(b.x - this.hero.x))[0];
-    this.prompt.setText(near ? `${this.ui("E", "互動")} · ${near.label}` : L.idlePrompt);
+    // Nothing nearby: the current goal, so the line under the hero never goes out of date.
+    const promptText = near ? `${this.ui("E", "互動")} · ${this.spotLabel(near)}` : this.objective();
+    this.prompt.setText(promptText).setVisible(promptText !== "");
     this.touch.setInteractReady(!!near);
     if (Phaser.Input.Keyboard.JustDown(this.keys.E) || this.taps.has("interact")) { if (near) this.interact(near.id); else this.interactIdle(); }
-    if (Phaser.Input.Keyboard.JustDown(this.keys.Q) || this.taps.has("notes")) this.showNotes();
+    if (Phaser.Input.Keyboard.JustDown(this.keys.Q) || this.taps.has("notes")) { this.showNotes(); this.addBackupButton(); }
     if (this.fight(time, delta, !low)) return;
-    this.hud.setText(this.hudText(low, warning));
-    this.drawStepPanel();
+    this.refreshHud();
     this.syncHeroArt(time);
   }
 

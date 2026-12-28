@@ -106,6 +106,7 @@ const RANK_LIMITS = { story: { S: [600, 3], A: [960, 8] }, challenge: { S: [160,
 
 const DADAOCHENG: SoloLevelConfig = {
   sceneKey: "DadaochengSolo",
+  urlLevel: "dadaocheng",
   saveKey: "penglai-dadaocheng-solo-v1",
   width: 3000,
   height: 720,
@@ -120,7 +121,6 @@ const DADAOCHENG: SoloLevelConfig = {
   // The fire: steady for 18 s, hot for 12 s. The water is kept off the map (no createWater), so nothing floods.
   tide: { period: 30000, lowMs: 18000, lowY: 900, highY: 900 },
   rankLimits: RANK_LIMITS,
-  idlePrompt: "沿著河岸往右，茶行在街尾",
   keyHint: "A/D 移動 · W/空白 跳躍 · E 互動／扛放茶箱 · K 攻擊 · J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音"
 };
 
@@ -177,7 +177,8 @@ export class DadaochengScene extends SoloLevelScene {
   private steady() { return this.tide < this.level.tide.lowMs; }
   private drawFireBar() {
     if (!this.fireBar) return;
-    const show = this.has("fireTip") && !this.dialog;
+    // Only while there is tea to roast: after that (and in the timed run, where it's roasted already) the bar is noise.
+    const show = this.has("fireTip") && !this.has("roasted") && !this.challenge && !this.dialog;
     this.fireBar.setVisible(show); this.fireBarText.forEach(t => t.setVisible(show));
     if (!show) return;
     const { period, lowMs } = this.level.tide;
@@ -222,7 +223,8 @@ export class DadaochengScene extends SoloLevelScene {
     // The river under the landing and the wharf.
     this.add.rectangle(0, Y.ground + 24, 300, 720 - Y.ground, 0x205b66, 0.6).setOrigin(0).setDepth(-8);
     this.add.rectangle(2650, Y.ground + 24, 350, 720 - Y.ground, 0x205b66, 0.6).setOrigin(0).setDepth(-8);
-    this.add.text(30, 120, "大稻埕・趕不上的茶箱", { fontFamily: font, fontSize: "34px", color: "#f2d5a0", stroke: "#102a2e", strokeThickness: 5 });
+    // Shown as a fading banner (it used to be painted on the map, under the HUD).
+    this.showTitle("大稻埕・趕不上的茶箱");
     this.add.text(32, 170, "約 1910 年｜淡水河邊的茶行與洋行", { fontFamily: font, fontSize: "18px", color: "#bad6cd", stroke: "#102a2e", strokeThickness: 4 });
     this.drawBoat(70, Y.ground + 30);
     this.arcade(1000, 1400);
@@ -512,13 +514,14 @@ export class DadaochengScene extends SoloLevelScene {
     if (this.challenge) { this.notify("計時挑戰開始！穿過河岸和茶行，擊退碼頭的守望者，再到碼頭帳房那裡停錶"); return; }
     if (!this.has("intro")) {
       this.award("intro");
-      this.show("大稻埕（約 1910）・趕不上的茶箱", `你帶著鹿港的結清票據（單據 3/6）北上。票據背面寫著，那筆錢是替大稻埕一家茶行先墊的。\n阿水的船沿著淡水河，把你送到大稻埕的小船碼頭。整條街都是茶香。\n往右走，到茶行門口找學徒阿璇。\n\n地圖各處藏著 5 個茶樣小罐，找找看。\n年代背景取材自史料；角色、訂單、怪物與機關為虛構。\n\n${this.ui("按 E 或 Esc 關閉", "點一下畫面關閉")}。進度會自動儲存在這個瀏覽器。`);
+      this.show("大稻埕（約 1910）・趕不上的茶箱", `你帶著鹿港的結清票據（單據 3/6）北上。票據背面寫著，那筆錢是替大稻埕一家茶行先墊的。\n阿水的船沿著淡水河，把你送到大稻埕的小船碼頭。整條街都是茶香。\n往右走，到茶行門口找學徒阿璇。\n\n地圖各處藏著 5 個茶樣小罐，找找看。\n年代背景取材自史料；角色、訂單、怪物與機關為虛構。\n\n這是單機網頁版：進度會自動儲存在這個瀏覽器，${this.ui("按 Q 開筆記", "點「筆記」")}可以備份存檔。`);
     }
   }
   protected hudText(low: boolean, warning: boolean) {
     const clock = this.challenge ? `   ⏱ ${(this.runMs / 1000).toFixed(1)} 秒` : "";
     const secs = this.tideSecondsLeft(low);
     const fire = !this.has("fireTip") ? "茶行今天趕工，整條街都是茶香"
+      : this.has("roasted") || this.challenge ? "茶焙好了，焙間的火不用再看"
       : warning ? `⚠ ${secs} 秒後火旺：先別翻茶` : low ? `火穩：可以翻茶（剩 ${secs} 秒）` : `火旺：手會燙，先等（${secs} 秒後火穩）`;
     return `大稻埕${this.challenge ? "・計時挑戰" : ""}   體力 ${this.hp}/100   金幣 ${this.progress.gold}   茶樣罐 ${this.tagCount()}/5   揀茶 ${this.sortedCount()}/6   焙籠 ${this.roastedCount()}/3   茶箱 ${this.delivered()}/2${clock}\n${fire}\n${this.objective()}   ｜${this.storageMessage}`;
   }
@@ -604,7 +607,7 @@ export class DadaochengScene extends SoloLevelScene {
           this.show("阿蓮｜教你揀茶", "整片、捲得緊的放上等籃；碎的放次等籃；梗跟黃葉挑掉。\n慢慢來，挑錯了再換就好。旁邊這六個竹篩，就麻煩你了。\n\n對了，我寫給家裡女兒的信，晾在屋頂曬茶架上被風吹走了。\n順路的話，幫我找回來，交給碼頭的阿水，他的船會帶回去。\n\n（分級規則是遊戲簡化版；信與人物都是虛構）");
           break;
         }
-        this.show("揀茶女阿蓮", !this.has("sorted") ? `竹篩還有 ${6 - this.sortedCount()} 個沒分。${this.ui("按 Q", "點「筆記」")}可以再看分法。`
+        this.show("揀茶女阿蓮", !this.has("sorted") ? `竹篩還有 ${6 - this.sortedCount()} 個沒分。${this.ui("按 Q ", "點「筆記」")}可以再看分法。`
           : this.has("returned") ? "謝謝你幫我送信。茶季一過，我就回去了。"
             : this.has("letter") ? "找到信了？交給碼頭的阿水就好，他的船會帶回去。" : "屋頂的信還在那裡嗎？從二樓再往上跳就到了。");
         break;

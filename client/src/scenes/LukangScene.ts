@@ -88,6 +88,7 @@ const PAGES = {
 
 const LUKANG: SoloLevelConfig = {
   sceneKey: "LukangSolo",
+  urlLevel: "lukang",
   saveKey: "penglai-lukang-solo-v1",
   width: 3200,
   height: 720,
@@ -102,7 +103,6 @@ const LUKANG: SoloLevelConfig = {
   tags: SEALS,
   tide: { period: 36000, lowMs: 24000, lowY: 690, highY: 550 },
   rankLimits: RANK_LIMITS,
-  idlePrompt: "沿著木板路往右，商棧在街尾",
   keyHint: "A/D 移動 · W/空白 跳躍 · E 互動 · K 攻擊 · J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音"
 };
 
@@ -181,7 +181,8 @@ export class LukangScene extends SoloLevelScene {
     // The harbour bed under the mudflat, and the silted water beyond it.
     this.add.rectangle(MUDFLAT.minX, Y.mud + 24, MUDFLAT.maxX - MUDFLAT.minX, 720 - Y.mud, 0x4a3b2c, 0.9).setOrigin(0).setDepth(-8);
     this.add.rectangle(0, Y.ground + 24, MUDFLAT.minX, 720 - Y.ground, 0x205b66, 0.6).setOrigin(0).setDepth(-8);
-    this.add.text(30, 120, "鹿港・對不上的帳", { fontFamily: font, fontSize: "34px", color: "#f2d5a0", stroke: "#102a2e", strokeThickness: 5 });
+    // Shown as a fading banner (it used to be painted on the map, under the HUD).
+    this.showTitle("鹿港・對不上的帳");
     this.add.text(32, 170, "約 1900 年｜淤淺的港口、郊商與商棧", { fontFamily: font, fontSize: "18px", color: "#bad6cd", stroke: "#102a2e", strokeThickness: 4 });
     this.drawBoat(70, Y.ground + 30);
     this.storefront(1650, 2250, Y.ground, 130, 0xb89a72, "有頂商街");
@@ -279,6 +280,8 @@ export class LukangScene extends SoloLevelScene {
     if (s.id.startsWith("sack") && this.has("sacks") && this.has(`tied${s.id.slice(4)}`)) return false;
     return super.shown(s);
   }
+  /** At high tide the mudflat is under water: no prompt on the sacks. */
+  protected promptReady(s: SoloSpot) { return !(s.id.startsWith("sack") && this.tide >= this.level.tide.lowMs); }
 
   // ---- Marks ----
   /** One small number picked once per save, kept as a flag such as `mark2`. */
@@ -298,6 +301,7 @@ export class LukangScene extends SoloLevelScene {
     if (this.has("sacks")) { this.show("米包", "陳家的三包米已經搬進商棧了。"); return; }
     if (!this.has("compared")) { this.show("泥灘上的米包", "幾包米泡在泥灘上，麻袋上各蓋著不同的紅色號記。\n不知道是誰家的。先去商棧，把帳弄清楚。"); return; }
     if (this.has(`tied${i}`)) { this.notify("這包已經綁上紅繩了"); return; }
+    if (this.tide >= this.level.tide.lowMs) { this.notify("水太深，等退潮再來綁"); return; }
     const chen = this.chenMark();
     const m = this.markOf(i);
     if (m !== chen) {
@@ -433,7 +437,7 @@ export class LukangScene extends SoloLevelScene {
   private compareDone() {
     this.award("compared", 20);
     const chen = this.chenMark();
-    this.show("阿桂｜原來如此", `商棧帳少了一筆：米還在沙灘上，沒人搬進來，所以沒記到。\n阿桂拍了一下額頭：「那天潮水來得急，米先堆在泥灘，後來大家都忘了！」\n\n趁退潮下泥灘，找出蓋著陳家號記（${MARK_NAMES[chen]}，畫在右邊）的三包米，\n${this.ui("按 E", "按「互動」")}綁上紅繩，阿土就會來挑。綁錯會驚動泥灘蟹，不扣獎勵。\n漲潮前要爬回木板路。`);
+    this.show("阿桂｜原來如此", `商棧帳少了一筆：米還在沙灘上，沒人搬進來，所以沒記到。\n阿桂拍了一下額頭：「那天潮水來得急，米先堆在泥灘，後來大家都忘了！」\n\n趁退潮下泥灘，找出蓋著陳家號記（${MARK_NAMES[chen]}，畫在右邊）的三包米，\n${this.ui("按 E ", "按「互動」")}綁上紅繩，阿土就會來挑。綁錯會驚動泥灘蟹，不扣獎勵。\n漲潮前要爬回木板路。`);
     this.dialog?.add(this.drawMark(this.add.graphics(), 800, 160, chen, 2.4));
   }
   private useDesk() {
@@ -455,7 +459,7 @@ export class LukangScene extends SoloLevelScene {
     if (this.challenge) { this.notify("計時挑戰開始！穿過泥灘和商街，擊退後院的巡弋者，再回商棧門口停錶"); return; }
     if (!this.has("intro")) {
       this.award("intro");
-      this.show("鹿港（約 1900）・對不上的帳", `你帶著滬尾學堂的簽收單（單據 2/6）南下。單子背面的號記，指向鹿港的一間商棧：\n書冊的錢，到現在還沒結清。\n港口被沙填淺了，大船停在外海，船工阿水用舢舨把你送到木板路頭。\n往右走，找商棧的阿桂。\n\n地圖各處藏著 5 枚商號木印，找找看。\n年代背景取材自史料；角色、帳本事件、怪物與機關為虛構。\n\n${this.ui("按 E 或 Esc 關閉", "點一下畫面關閉")}。進度會自動儲存在這個瀏覽器。`);
+      this.show("鹿港（約 1900）・對不上的帳", `你帶著滬尾學堂的簽收單（單據 2/6）南下。單子背面的號記，指向鹿港的一間商棧：\n書冊的錢，到現在還沒結清。\n港口被沙填淺了，大船停在外海，船工阿水用舢舨把你送到木板路頭。\n往右走，找商棧的阿桂。\n\n地圖各處藏著 5 枚商號木印，找找看。\n年代背景取材自史料；角色、帳本事件、怪物與機關為虛構。\n\n這是單機網頁版：進度會自動儲存在這個瀏覽器，${this.ui("按 Q 開筆記", "點「筆記」")}可以備份存檔。`);
     }
   }
   protected hudText(low: boolean, warning: boolean) {

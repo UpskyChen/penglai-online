@@ -72,6 +72,7 @@ const RANK_LIMITS = { story: { S: [360, 3], A: [600, 8] }, challenge: { S: [100,
 
 const ANPING: SoloLevelConfig = {
   sceneKey: "AnpingSolo",
+  urlLevel: "anping",
   saveKey: "penglai-anping-solo-v1",
   width: 2800,
   height: 720,
@@ -84,7 +85,6 @@ const ANPING: SoloLevelConfig = {
   tags: TAGS,
   tide: { period: TIDE_PERIOD, lowMs: LOW_TIDE_MS, lowY: 660, highY: 552 },
   rankLimits: RANK_LIMITS,
-  idlePrompt: "探索高架倉棧與潮間通道",
   keyHint: "A/D 移動 · W/空白 跳躍 · E 互動 · K 攻擊（連按三下重擊）· J 技能 · L/Shift 閃避 · Q 筆記 · R 回檢查點 · M 靜音"
 };
 
@@ -116,7 +116,8 @@ export class AnpingScene extends SoloLevelScene {
         this.add.rectangle(x, 448, 28, 70, 0x1c3334);
       }
     }
-    this.add.text(70, 85, "安平・港霧中的貨單", { fontFamily: font, fontSize: "36px", color: "#f2d5a0" });
+    // Shown as a fading banner (it used to be painted on the map, under the HUD).
+    this.showTitle("安平・港霧中的貨單");
     this.add.text(72, 137, "1860–1870 年代｜開港、洋行與港區勞動", { fontFamily: font, fontSize: "18px", color: "#bad6cd" });
     // Ground is deliberately interrupted. The loft route and tide route reconnect.
     this.floor(0, 780, 500); this.floor(940, 1560, 500); this.floor(2040, 2800, 500);
@@ -164,7 +165,7 @@ export class AnpingScene extends SoloLevelScene {
   }
   protected onReady() {
     if (this.challenge) this.notify("計時挑戰開始！一路打到東碼頭，擊退守衛後敲鐘");
-    else if (!this.has("intro")) this.show("安平試作關卡", `你受託找回一批走錯倉棧的貨物。\n先找帳房阿成，再聽聽船工與居民的線索。\n\n上方倉棧與下方潮間道可以探索；落水會回檢查點。\n港區各處還藏著 5 張遺落的貨籤，找找看。\n年代與產業取材自史料；角色、貨單事件、潮霧敵人及機關為虛構。\n\n${this.ui("按 E 或 Esc 關閉", "點一下畫面關閉")}。進度會自動儲存在這個瀏覽器。 `);
+    else if (!this.has("intro")) this.show("安平試作關卡", `你受託找回一批走錯倉棧的貨物。\n先找帳房阿成，再聽聽船工與居民的線索。\n\n上方倉棧與下方潮間道可以探索；落水會回檢查點。\n港區各處還藏著 5 張遺落的貨籤，找找看。\n年代與產業取材自史料；角色、貨單事件、潮霧敵人及機關為虛構。\n\n這是單機網頁版：進度會自動儲存在這個瀏覽器，${this.ui("按 Q 開筆記", "點「筆記」")}可以備份存檔。 `);
   }
   protected hudText(low: boolean, warning: boolean) {
     const clock = this.challenge ? `   ⏱ ${(this.runMs / 1000).toFixed(1)} 秒` : "";
@@ -215,7 +216,7 @@ export class AnpingScene extends SoloLevelScene {
     return pick;
   }
   private showLedger(first: boolean) {
-    this.show("貨單片段｜查驗線索", `${first ? "你從偷單鼠嘴裡搶回了貨單！\n\n" : ""}虛構貨單：目的地是東碼頭倉棧。\n東碼頭有四個貨箱，要找出箱記和右邊這個「形狀、顏色都一樣」的那箱。\n開錯箱子會竄出霧化鼠。${this.ui("按 Q", "點「筆記」")}隨時可以再看貨單。\n\n史實背景：洋行、倉棧與海運共同支撐開港後的貿易網絡。`);
+    this.show("貨單片段｜查驗線索", `${first ? "你從偷單鼠嘴裡搶回了貨單！\n\n" : ""}虛構貨單：目的地是東碼頭倉棧。\n東碼頭有四個貨箱，要找出箱記和右邊這個「形狀、顏色都一樣」的那箱。\n開錯箱子會竄出霧化鼠。${this.ui("按 Q ", "點「筆記」")}隨時可以再看貨單。\n\n史實背景：洋行、倉棧與海運共同支撐開港後的貿易網絡。`);
     this.dialog?.add(this.drawMark(this.add.graphics(), 810, 150, this.markId(), 1.8));
   }
   private spawnThief() {
@@ -230,7 +231,7 @@ export class AnpingScene extends SoloLevelScene {
     const x = 2100 + i * 60;
     if (!this.has("ledger")) { this.show("待驗貨箱", "缺少貨單，請先到高架倉棧找貨單箱。"); return; }
     if (this.has("cargo")) { this.show("貨物已核對", "往右處理霧潮守衛，再敲響信號鐘。"); return; }
-    if (this.openedCrates.has(i)) { this.notify(`這是空箱。${this.ui("按 Q", "點「筆記」")}再對照一次貨單上的箱記`); return; }
+    if (this.openedCrates.has(i)) { this.notify(`這是空箱。${this.ui("按 Q ", "點「筆記」")}再對照一次貨單上的箱記`); return; }
     if (CRATE_MARKS[i] === this.markId()) {
       this.award("cargo", 30); this.progress.checkpoint = 2200; this.save();
       this.show("箱記核對完成", `貨單與貨箱一致！\n東碼頭已設為檢查點。守衛是遊戲虛構，並非歷史人物或族群。\n${this.ui("K 普攻（連按三下第三下是重擊）；J 範圍技能；L 或 Shift 閃避。", "攻擊（連點三下第三下是重擊）；技能打範圍；閃避躲衝撞。")}\n霧潮守衛閃紅「!」會衝撞，喊「跳！」會掀潮浪；半血會召喚幫手，漲潮時更兇。`);
@@ -275,7 +276,7 @@ export class AnpingScene extends SoloLevelScene {
       case "clerk": this.award("intro"); this.award(id); this.show("帳房阿成｜貨物去了哪？", "安平開港後，港區的海關、洋行與倉棧連接海外貿易。\n這批貨的記錄留在高架倉棧，請先找貨單，再查東碼頭貨箱。\n\n提示：往右找到木台，逐層跳上倉棧。沿地面無法直接通過缺口。"); break;
       case "boatman": this.award(id); this.show("船工阿水｜看潮行路", "港口運輸也仰賴熟悉水路的勞動者。\n東邊棧橋斷了：你可以取工具修橋，或等退潮走下方通道。\n\n退潮可通行，漲潮時請走棧橋或回到岸上。\n看藍色水面：一循環 36 秒，前 24 秒退潮，最後 4 秒會預警。\n對話期間潮汐暫停，不用急著讀完。"); break;
       case "resident": this.award(id); this.progress.checkpoint = 1100; this.save(); this.show("居民阿秀｜港口不只有商人", "貨物搬運、倉儲與市街生活彼此相連；這些工作讓貿易成為可能。\n\n我把一封家書收在東邊潮間道的藏物處。若順路，請替我找回。\n這封家書與人物都是虛構，用來呈現港區居民的生活視角。\n\n檢查點已設在倉棧下方。"); break;
-      case "supplies": this.award(id, 15); this.hp = 100; this.show("工具匣", `取得修橋工具，並恢復體力。\n可在東側斷橋前${this.ui("按 E", "按「互動」")}修復棧橋，打開永久捷徑。 `); break;
+      case "supplies": this.award(id, 15); this.hp = 100; this.show("工具匣", `取得修橋工具，並恢復體力。\n可在東側斷橋前${this.ui("按 E ", "按「互動」")}修復棧橋，打開永久捷徑。 `); break;
       case "ledger":
         if (!this.has("clerk")) { this.show("貨單箱", "先向西側帳房確認委託，才能查閱貨單。"); break; }
         if (this.has("ledger")) { this.showLedger(false); break; }
