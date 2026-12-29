@@ -28,6 +28,8 @@ const sheets: [string, string, number, number][] = [
   ["solo-npc-healer", "p8/npcs/herbalist_lin_idle.png", 80, 80],
   ["monga-drifter", "p8/monsters/archive_drifter_idle.png", 80, 64],
   ["monga-ink", "p8/monsters/ink_sprite_idle.png", 64, 64],
+  // P11: what the 漂木怪 splits into at half health (4-frame idle, also used for running).
+  ["p11-driftwood-small", "p11/monsters/driftwood_small_idle.png", 96, 64],
   ["solo-rat", "p8/monsters/granary_rat_idle.png", 64, 48],
   ["solo-crab", "p8/monsters/cave_crab_idle.png", 80, 64]
 ];
@@ -358,17 +360,27 @@ export class MongaScene extends SoloLevelScene {
     const name = "漂木怪";
     this.foes.add({ kind: "guardian", name, body, hp: 34, minX: 1975, maxX: 2490, floorY: Y.ground, ...art?.fit,
       lights: () => ROPES,
-      engageNotice: `${name}：閃紅「!」會衝撞，按 L 閃避；喊「跳！」會掀起浪頭，跳過去`,
+      engageNotice: `${name}：「跳！」會滾圓木過來，跳過去；閃紅「!」會橫撞，按 L 閃避`,
+      moves: {
+        far: ["dash", "logRoll"], near: ["logRoll", "dash"],
+        split: { name: "小漂木", notice: `${name}裂成兩塊小漂木，跑得更快了！兩塊都打倒才算過關`, make: x => this.driftwoodPiece(x) }
+      },
       enrageNotice: `河水漲上來了，${name}變兇了！`,
       calmNotice: `水退了，${name}慢下來了，趁現在！`,
       stunNotice: `${name}被繩索樁纏住了！趁現在猛攻（傷害加倍）`,
-      summonNotice: `${name}拍打橋面，河裡冒出了墨點！`,
-      onSummon: () => { this.spawnInk(2150); this.spawnInk(2400); },
       onDefeat: () => {
         if (this.challenge) { this.challengeBossDown = true; this.notify("漂木怪沉回河裡了！快到工坊找阿澈停錶"); return; }
         this.award("boss", 40);
         this.time.delayedCall(450, () => this.show("橋上清出來了", "漂木怪散成一堆濕木片，沉回河裡，不會再出來了。\n工坊門口的阿澈朝你招手：「料呢？扛過來給我看看。」\n\n把放下的木料扛起來，交給木作師阿澈。"));
       } });
+  }
+  /** One half of the split 漂木怪: P11 small driftwood (feet on row 60 of 64, ~76 px drawn), or a stand-in block. */
+  private driftwoodPiece(x: number) {
+    if (this.art("p11-driftwood-small")) {
+      const body = this.add.sprite(x, Y.ground, "p11-driftwood-small").setOrigin(0.5, 60 / 64).play("p11-driftwood-small-idle");
+      return { body, bodyHalfWidth: 48, strikeHalfWidth: 54 };
+    }
+    return { body: this.add.rectangle(x, Y.ground, 48, 36, 0x6a5a4a).setStrokeStyle(3, 0xe0c090) };
   }
   private meetBoss() {
     this.award("bossMet");

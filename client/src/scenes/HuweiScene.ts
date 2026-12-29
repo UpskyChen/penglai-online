@@ -298,8 +298,16 @@ export class HuweiScene extends SoloLevelScene {
   private spawnBoss() {
     const art = this.bossArt(HUWEI_BOSS_ART, 1400, Y.dock);
     const body = art?.body ?? this.add.rectangle(1400, Y.dock, 64, 60, 0x5fb8a6).setStrokeStyle(3, 0xc6fff0);
-    this.foes.add({ kind: "guardian", name: "河口潮眼守衛", body, hp: 29, minX: 1000, maxX: 1480, floorY: Y.dock, ...art?.fit,
+    const name = "河口潮眼守衛";
+    this.foes.add({ kind: "guardian", name, body, hp: 29, minX: 1000, maxX: 1480, floorY: Y.dock, ...art?.fit,
       lights: (): LightZone[] => this.has("lamp0") ? [{ minX: LAMP_LURE[0].x - 60, maxX: LAMP_LURE[0].x + 60 }] : [],
+      engageNotice: `${name}：頭上「!」會連發三顆霧球，揮刀斬斷或跳過；腳下冒白霧就要瞬移到另一頭`,
+      moves: {
+        far: ["mistVolley"], near: ["mistBlink", "mistVolley"],
+        // The dock's own fog (thinned only by the dock lamp) covers the whole arena.
+        dimZones: (): LightZone[] => this.has("lamp0") ? [] : [{ minX: FOG[0][0], maxX: FOG[0][0] + FOG[0][2] }],
+        dimNotice: `碼頭燈熄了，暗霧裡打${name}只有一半傷害！先把碼頭的燈點亮`
+      },
       summonNotice: "河口潮眼守衛召來霧燈鬼火，牠們要去吹熄碼頭的航標燈！",
       onSummon: () => { this.spawnWisp(1100, Y.dock - 80, 1000, 1480, 0, true); this.spawnWisp(1450, Y.dock - 80, 1000, 1480, 0, true); },
       onDefeat: () => {
