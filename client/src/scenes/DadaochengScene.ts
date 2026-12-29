@@ -1,6 +1,7 @@
 import Phaser from "phaser";
-import { SoloLevelScene, soloFont as font, type SoloLevelConfig, type SoloSpot, type SoloSpotArt } from "../game/soloLevel";
+import { SoloLevelScene, soloFont as font, soloShipArt, type SoloLevelConfig, type SoloSpot, type SoloSpotArt } from "../game/soloLevel";
 import type { LightZone } from "../game/soloCombat";
+import { DADAOCHENG_BOSS_ART } from "../game/p11Art";
 
 /**
  * 大稻埕（約 1910）: level 4 of the standalone game. The money 鹿港 settled was owed to a tea house here.
@@ -22,7 +23,6 @@ const sheets: [string, string, number, number][] = [
   ["solo-npc-resident", "p8/npcs/cavern_scholar_idle.png", 80, 80],
   ["solo-npc-clerk", "p8/npcs/merchant_chen_idle.png", 80, 80],
   ["solo-npc-gui", "p8/npcs/warehouse_keeper_idle.png", 80, 80],
-  ["dadaocheng-guardian", "p8/monsters/coral_warden_idle.png", 128, 96],
   ["dadaocheng-rat", "p8/monsters/warehouse_rat_idle.png", 64, 48],
   ["solo-slime", "p8/monsters/mist_slime_idle.png", 64, 48],
   ["solo-wisp", "p8/monsters/reef_wisp_idle.png", 64, 64],
@@ -97,7 +97,8 @@ const spotArt: Record<string, SoloSpotArt> = {
   chest: { key: "solo-cargo-chest", height: 36, feet: 0.95 },
   letter: { key: "solo-seal", height: 30, feet: 0.95 },
   ...Object.fromEntries(SIEVE_XS.map((_, i) => [`sieve${i}`, sieve])),
-  ...Object.fromEntries(BASKET_XS.map((_, i) => [`basket${i}`, basket]))
+  ...Object.fromEntries(BASKET_XS.map((_, i) => [`basket${i}`, basket])),
+  upShip: soloShipArt
 };
 /** Five tea sample jars, each at the centre height of a hero on that floor. */
 const JARS: [number, number][] = [[450, Y.ground - 22], [780, Y.ground - 22], [1300, Y.arcade - 22], [2100, Y.roof - 22], [2560, Y.ground - 22]];
@@ -115,6 +116,7 @@ const DADAOCHENG: SoloLevelConfig = {
   checkpointY: { 130: Y.ground - 60, 620: Y.ground - 60, 1450: Y.ground - 60, 1650: Y.f2 - 60, 2320: Y.ground - 60, 2660: Y.ground - 60 },
   sheets,
   images,
+  bosses: [DADAOCHENG_BOSS_ART],
   spots,
   spotArt,
   tags: JARS,
@@ -328,11 +330,10 @@ export class DadaochengScene extends SoloLevelScene {
     this.foes.add({ kind: "wisp", name: "炭火霧靈", body, hp: 3, minX: x - 160, maxX: x + 160, floorY: y, minY: y - 70, maxY: y, tint: 0xff9a5a });
   }
   private spawnBoss() {
-    const body = this.art("dadaocheng-guardian")
-      ? this.add.sprite(2950, Y.ground, "dadaocheng-guardian").setOrigin(0.5, 0.95).setScale(0.75).play("dadaocheng-guardian-idle")
-      : this.add.rectangle(2950, Y.ground, 64, 60, 0x6a8a9a).setStrokeStyle(3, 0xd0f0ff);
+    const art = this.bossArt(DADAOCHENG_BOSS_ART, 2950, Y.ground);
+    const body = art?.body ?? this.add.rectangle(2950, Y.ground, 64, 60, 0x6a8a9a).setStrokeStyle(3, 0xd0f0ff);
     const name = "茶埠守望者";
-    this.foes.add({ kind: "guardian", name, body, hp: 34, minX: 2690, maxX: 2990, floorY: Y.ground, facesLeft: true,
+    this.foes.add({ kind: "guardian", name, body, hp: 34, minX: 2690, maxX: 2990, floorY: Y.ground, ...art?.fit,
       lights: () => WET,
       engageNotice: `${name}：閃紅「!」會衝撞，按 L 閃避；喊「跳！」會掀起水花，跳過去`,
       enrageNotice: `火旺了！${name}變得更快、更兇`,

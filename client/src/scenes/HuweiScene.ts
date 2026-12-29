@@ -1,6 +1,7 @@
 import Phaser from "phaser";
-import { SoloLevelScene, soloFont as font, type SoloLevelConfig, type SoloSpot, type SoloSpotArt } from "../game/soloLevel";
+import { SoloLevelScene, soloFont as font, soloShipArt, type SoloLevelConfig, type SoloSpot, type SoloSpotArt } from "../game/soloLevel";
 import type { LightZone } from "../game/soloCombat";
+import { BEACON_LAMP, HUWEI_BOSS_ART } from "../game/p11Art";
 
 /**
  * 滬尾（1882）: level 2 of the standalone game. The 書冊箱 mis-unloaded at 安平 has to reach the school up the hill.
@@ -15,7 +16,7 @@ const sheets: [string, string, number, number][] = [
   ["solo-npc-axi", "p8/npcs/tide_researcher_yu_idle.png", 80, 80],
   ["solo-npc-ayue", "p8/npcs/lighthouse_apprentice_idle.png", 80, 80],
   ["solo-npc-healer", "p8/npcs/herbalist_lin_idle.png", 80, 80],
-  ["solo-guardian", "p8/monsters/tide_watcher_idle.png", 96, 80],
+  BEACON_LAMP,
   ["solo-slime", "p8/monsters/mist_slime_idle.png", 64, 48],
   ["solo-puppet", "p8/monsters/mist_puppet_idle.png", 80, 80],
   ["solo-wisp", "p8/monsters/reef_wisp_idle.png", 64, 64],
@@ -28,21 +29,21 @@ const images: [string, string][] = [
   ["huwei-floor-stone", "p8/platforms/stone.png"],
   ["huwei-floor-roof", "p8/platforms/roof.png"],
   ["huwei-gauge", "p8/interactables/tide_gauge.png"],
-  ["solo-lantern", "p8/interactables/breakwater_lantern.png"],
   ["solo-cargo-crates", "p8/props/cargo_crates.png"],
   ["solo-cargo-chest", "p8/props/anping_cargo_chest.png"],
   ["solo-seal", "p9/items/quest_seal.png"]
 ];
 const npc = (key: string): SoloSpotArt => ({ key, height: 56, feet: 0.95, anim: true });
 const chest: SoloSpotArt = { key: "solo-cargo-chest", height: 40, feet: 0.95 };
-const lamp: SoloSpotArt = { key: "solo-lantern", height: 72, feet: 0.96 };
-// 南下船班 has no art yet and stays a colour block, like 安平's 北上船班.
+/** P11 航標燈 at scale 1: frame 0 dark, frame 1 lit (refreshLamps picks the frame). */
+const lamp: SoloSpotArt = { key: BEACON_LAMP[0], height: BEACON_LAMP[3], feet: 108 / 112 };
 const spotArt: Record<string, SoloSpotArt> = {
   boatman: npc("solo-npc-boatman"), axi: npc("solo-npc-axi"), ayue: npc("solo-npc-ayue"), healer: npc("solo-npc-healer"),
   desk: npc("solo-npc-axi"),
   gauge: { key: "huwei-gauge", height: 64, feet: 0.96 },
   pier: { key: "solo-cargo-crates", height: 46, feet: 0.96 },
   lamp0: lamp, lamp1: lamp, lamp2: lamp,
+  southShip: soloShipArt,
   letter: { key: "solo-seal", height: 30, feet: 0.95 },
   bookCrate: chest, crate0: chest, crate1: chest, crate2: chest, crate3: chest
 };
@@ -102,6 +103,7 @@ const HUWEI: SoloLevelConfig = {
   checkpointOrder: [150, 800, 1950, 1400, 2100],
   sheets,
   images,
+  bosses: [HUWEI_BOSS_ART],
   spots,
   spotArt,
   tags: PAGES,
@@ -294,10 +296,9 @@ export class HuweiScene extends SoloLevelScene {
     return Math.abs(this.hero.x - lamp.x) < LURE_RANGE && Math.abs(this.hero.y - lamp.y) < LURE_RANGE ? lamp : undefined;
   }
   private spawnBoss() {
-    const body = this.art("solo-guardian")
-      ? this.add.sprite(1400, Y.dock, "solo-guardian").setOrigin(0.5, 0.95).setScale(0.95).play("solo-guardian-idle")
-      : this.add.rectangle(1400, Y.dock, 64, 60, 0x5fb8a6).setStrokeStyle(3, 0xc6fff0);
-    this.foes.add({ kind: "guardian", name: "河口潮眼守衛", body, hp: 29, minX: 1000, maxX: 1480, floorY: Y.dock, tint: 0x8fe8d0,
+    const art = this.bossArt(HUWEI_BOSS_ART, 1400, Y.dock);
+    const body = art?.body ?? this.add.rectangle(1400, Y.dock, 64, 60, 0x5fb8a6).setStrokeStyle(3, 0xc6fff0);
+    this.foes.add({ kind: "guardian", name: "河口潮眼守衛", body, hp: 29, minX: 1000, maxX: 1480, floorY: Y.dock, ...art?.fit,
       lights: (): LightZone[] => this.has("lamp0") ? [{ minX: LAMP_LURE[0].x - 60, maxX: LAMP_LURE[0].x + 60 }] : [],
       summonNotice: "河口潮眼守衛召來霧燈鬼火，牠們要去吹熄碼頭的航標燈！",
       onSummon: () => { this.spawnWisp(1100, Y.dock - 80, 1000, 1480, 0, true); this.spawnWisp(1450, Y.dock - 80, 1000, 1480, 0, true); },
@@ -320,7 +321,7 @@ export class HuweiScene extends SoloLevelScene {
       const lit = this.has(`lamp${i}`);
       this.lampGlow[i]?.setVisible(lit);
       const m = this.markers.get(`lamp${i}`);
-      if (m instanceof Phaser.GameObjects.Sprite) { if (lit) m.clearTint(); else m.setTint(0x5c6470); }
+      if (m instanceof Phaser.GameObjects.Sprite) m.setFrame(lit ? 1 : 0);
     }
   }
   private unlight(i: number) {
